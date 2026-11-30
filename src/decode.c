@@ -82,34 +82,12 @@ static int decode_base64_lines(const char* src, size_t src_len, char* dest,
    return 1;
 }
 
-/* Slow path: drop every whitespace character, then decode. Returns 0 if
- * nothing was removed, since a retry would fail the same way. */
-static int decode_base64_stripped(const char* src, size_t src_len, char* dest,
-                                  size_t* out_len) {
-   char* compact = malloc(src_len);
-   if (compact == NULL) {
-      MSZ_ERROR("decode_base64: failed to allocate memory.\n");
-      return 0;
-   }
-
-   size_t n = 0;
-   for (size_t i = 0; i < src_len; i++)
-      if (!is_b64_whitespace(src[i]))
-         compact[n++] = src[i];
-
-   int ret = 0;
-   if (n < src_len)
-      ret = base64_decode(compact, n, dest, out_len, 0);
-
-   free(compact);
-   return ret;
-}
-
 /**
  * @brief Decodes a base64-encoded string into a destination buffer.
  *
- * Whitespace in the input (e.g. line wrapping) is ignored. If the input is
- * still invalid, a warning is logged and `*out_len` is set to 0.
+ * Line wrapping (whitespace at the start or end of lines) is ignored.
+ * Whitespace inside a line is not; that input, like any other invalid input,
+ * logs a warning and sets `*out_len` to 0.
  *
  * @param src Pointer to the beginning of the base64 string (may be a substring
  *            within a larger buffer; not required to be null-terminated).
@@ -124,8 +102,6 @@ void decode_base64(char* src, char* dest, size_t src_len, size_t* out_len)
    /* libbase64 rejects whitespace, so unwrapped input never gets here. */
    if (b64_ret == 0)
       b64_ret = decode_base64_lines(src, src_len, dest, out_len);
-   if (b64_ret == 0)
-      b64_ret = decode_base64_stripped(src, src_len, dest, out_len);
 
    if (b64_ret == 0) {
       MSZ_WARN("decode_base64: base64_decode failed (len=%zu). "

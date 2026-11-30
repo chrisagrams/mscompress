@@ -27,15 +27,12 @@ _STYLES = {
     "crlf_indented": lambda b64: "\r\n"
     + "".join(f"    {line}\r\n" for line in _chunks(b64, 64))
     + "  ",
-    # Whitespace inside lines, which the line-based fast path can't take.
-    "interior_spaces": lambda b64: " ".join(_chunks(b64, 4)),
 }
 
 _CASES = [
     ("test.mzML", "lf76"),
     ("sciex_ttof6600_100.mzML", "lf76"),
     ("sciex_ttof6600_100.mzML", "crlf_indented"),
-    ("sciex_ttof6600_100.mzML", "interior_spaces"),
 ]
 
 
