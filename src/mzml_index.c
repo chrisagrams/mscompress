@@ -1,18 +1,6 @@
 /*
- * indexedmzML index rebuilding.
- *
- * An indexedmzML file ends with a wrapper tail after </mzML>: <indexList> with
- * the byte offset of every <spectrum> and <chromatogram>, <indexListOffset>,
- * <fileChecksum> and </indexedmzML>. Decompression re-encodes binaries and
- * extraction drops spectra, so a tail copied from the source would point at
- * the wrong bytes.
- *
- * mzml_writer_t writes a reconstructed mzML file and builds a fresh index for
- * it. The code doing the writing already knows where each <spectrum> starts
- * (from the stored spectrum positions), and passes those offsets along with
- * the bytes. Chromatograms and </mzML> are only ever in the XML after the last
- * spectrum (the footer), which mzml_writer_write_footer() scans. Nothing is
- * stored in the .msz, so archives written by any version get a correct index.
+ * Rebuilds the indexedmzML index of a reconstructed mzML file. Writers pass
+ * the output offset of each <spectrum>; chromatograms are found in the footer.
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -25,7 +13,7 @@ static int is_ws(char c) {
    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
-/* True if p (with avail bytes) starts with "<name" followed by whitespace. */
+/* p starts with "<name" followed by whitespace. */
 static int is_open_tag(const char* p, size_t avail, const char* name,
                        size_t n) {
    return avail > n && memcmp(p, name, n) == 0 && is_ws(p[n]);
@@ -66,16 +54,7 @@ static void buf_free(mzml_buf_t* b) {
    memset(b, 0, sizeof(*b));
 }
 
-/**
- * @brief Appends an <offset> entry for the element whose opening tag is `tag`.
- *
- * The idRef is the element's id attribute, copied as written (it is already
- * XML-escaped).
- *
- * @param tag Start of the opening tag, "<spectrum ..." or "<chromatogram ...".
- * @param avail Bytes readable from tag.
- * @return 0 on success, 1 if no id attribute was found or on allocation failure.
- */
+/* Appends an <offset> entry for the tag at `tag`; returns 1 on failure. */
 static int add_entry(mzml_buf_t* out, const char* tag, size_t avail,
                      uint64_t offset) {
    const char* end = memchr(tag, '>', avail);
@@ -99,7 +78,7 @@ static int add_entry(mzml_buf_t* out, const char* tag, size_t avail,
 
    if (buf_append(out, "      <offset idRef=\"", 21))
       return 1;
-   /* A single-quoted id may contain '"', which a double-quoted idRef cannot. */
+   /* A single-quoted id may contain '"'. */
    for (const char* s = id; s < id_end;) {
       const char* dq = memchr(s, '"', (size_t)(id_end - s));
       const char* stop = dq ? dq : id_end;
@@ -126,10 +105,7 @@ void mzml_writer_free(mzml_writer_t* w) {
    buf_free(&w->chrom);
 }
 
-/**
- * @brief Writes part of a reconstructed mzML file before its footer.
- * @param spec Offsets within buf of the <spectrum> tags it contains.
- */
+/* Writes buf; spec holds the offsets of its <spectrum> tags. */
 void mzml_writer_write(mzml_writer_t* w, const char* buf, size_t len,
                        const size_t* spec, size_t n_spec) {
    for (size_t i = 0; i < n_spec && !w->failed; i++) {
@@ -142,13 +118,8 @@ void mzml_writer_write(mzml_writer_t* w, const char* buf, size_t len,
    w->written += len;
 }
 
-/**
- * @brief Writes the indexedmzML wrapper tail that follows </mzML>.
- *
- * Uses the layout ProteoWizard writes, so an unchanged file round-trips
- * byte-for-byte. <fileChecksum> is copied from the source tail, so it is stale
- * whenever the output differs from the source (recomputing it is #302).
- */
+/* Writes the index in ProteoWizard's layout. <fileChecksum> is copied from
+ * the source, so it is stale when the output differs (#302). */
 static void write_index(mzml_writer_t* w, const char* tail, size_t tail_len) {
    mzml_buf_t out = {0};
    char tmp[128];
@@ -168,7 +139,7 @@ static void write_index(mzml_writer_t* w, const char* tail, size_t tail_len) {
       ok = ok && !buf_append(&out, w->chrom.data, w->chrom.len);
       ok = ok && !buf_append(&out, "    </index>\n", 13);
    }
-   /* "\n  " precedes <indexList>, which is what indexListOffset points at. */
+   /* indexListOffset points past the leading "\n  ". */
    n = snprintf(tmp, sizeof(tmp),
                 "  </indexList>\n  <indexListOffset>%" PRIu64
                 "</indexListOffset>\n",
@@ -195,13 +166,8 @@ static void write_index(mzml_writer_t* w, const char* tail, size_t tail_len) {
    buf_free(&out);
 }
 
-/**
- * @brief Writes the rest of the file: the XML after the last spectrum.
- *
- * Indexes the chromatograms in it and writes it up to </mzML>. When an
- * indexedmzML index follows, it is replaced by one of the output just
- * written; anything else is written as it was. Frees the writer's buffers.
- */
+/* Writes the XML after the last spectrum, replacing a stored index after
+ * </mzML> with a fresh one. Frees w's buffers. */
 void mzml_writer_write_footer(mzml_writer_t* w, const char* buf, size_t len) {
    const char* end = buf + len;
    const char* close = find_bytes(buf, end, "</mzML>", 7);

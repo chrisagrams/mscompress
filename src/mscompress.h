@@ -795,14 +795,12 @@ typedef struct {
    size_t len, cap;
 } mzml_buf_t;
 
-/* Writes a reconstructed mzML file, replacing an indexedmzML index after
- * </mzML> with one that matches the output (see mzml_index.c). */
 typedef struct {
    int fd;
-   uint64_t written;  /* bytes written so far */
-   int failed;        /* index cannot be rebuilt: keep the stored one */
-   mzml_buf_t spec;   /* <offset> entries of the spectrum index */
-   mzml_buf_t chrom;  /* <offset> entries of the chromatogram index */
+   uint64_t written;
+   int failed;        /* keep the stored index */
+   mzml_buf_t spec;   /* <offset> entries */
+   mzml_buf_t chrom;
    uint64_t n_spec, n_chrom;
 } mzml_writer_t;
 
@@ -916,9 +914,7 @@ typedef struct {
    char* ret;
    size_t ret_len;
 
-   /* For the mzML index: spec[k] is where spectrum k's <spectrum> tag is in
-    * ret; footer_off is where the XML after the division's last spectrum
-    * starts (in the last division, the rest of the file). */
+   /* mzML index: offset in ret of spectrum k's tag, and of the footer. */
    size_t* spec;
    size_t n_spec;
    size_t footer_off;

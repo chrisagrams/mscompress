@@ -224,8 +224,6 @@ decompress_args_t* alloc_decompress_args(
    r->ret = NULL;
    r->ret_len = 0;
 
-   /* Output offset of each of the division's <spectrum> tags, for the mzML
-    * index. */
    r->n_spec = (size_t)division->spectra->total_spec;
    r->footer_off = 0;
    r->spec = malloc((r->n_spec + 1) * sizeof(size_t));
@@ -446,8 +444,7 @@ void* decompress_routine(void* args) {
             }
             db_args->ret = buff;
             memcpy(buff + buff_off, decmp_xml + xml_off, curr_len);
-            /* Segment 2k holds spectrum k's opening tag; segment 2n, after
-             * the division's last spectrum, starts the footer. */
+            /* Segment 2k holds spectrum k's tag; segment 2n starts the footer. */
             if (xml_i / 2 < division->spectra->total_spec)
                db_args->spec[xml_i / 2] =
                    buff_off + (division->spectra->start_positions[xml_i / 2] -
@@ -662,7 +659,6 @@ int decompress_msz(char* input_map, size_t input_filesize,
 
    double start, stop;
 
-   // Rebuilds an indexedmzML index to match the decompressed output.
    mzml_writer_t out;
    mzml_writer_init(&out, fd);
 
@@ -729,7 +725,7 @@ int decompress_msz(char* input_map, size_t input_filesize,
          if (i < divisions->n_divisions - 1) {
             mzml_writer_write(&out, args[i]->ret, args[i]->ret_len,
                               args[i]->spec, args[i]->n_spec);
-         } else {  // ends with the XML after the last spectrum
+         } else {
             size_t f = args[i]->footer_off;
             mzml_writer_write(&out, args[i]->ret, f, args[i]->spec,
                               args[i]->n_spec);

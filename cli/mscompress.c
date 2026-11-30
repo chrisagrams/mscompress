@@ -604,7 +604,6 @@ int main(int argc, char* argv[]) {
       case EXTRACT: {
          MSZ_INFO("\nExtracting ...\n");
 
-         // The same path the Python and Node bindings use.
          df = pattern_detect(input_map);
          division_t* whole =
              df ? scan_mzml(input_map, df, input_filesize, MSLEVEL | SCANNUM)

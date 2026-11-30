@@ -1280,8 +1280,7 @@ void extract_msz(char* input_map, size_t input_filesize, long* indicies,
    char* mzml_header =
        extract_mzml_header(decmp_xml, curr_division, &header_len);
 
-   // Rebuilds the indexedmzML index to list only the extracted spectra. Each
-   // spectrum is written on its own, starting with its <spectrum> tag.
+   // Each spectrum is written whole, so its tag is at offset 0.
    mzml_writer_t out;
    mzml_writer_init(&out, output_fd);
    const size_t at_start = 0;
@@ -1387,8 +1386,7 @@ int extract_mzml_filtered(char* input_map, size_t input_filesize,
       }
    }
 
-   // Rebuilds the indexedmzML index to list only the extracted spectra. Each
-   // spectrum is written on its own, starting with its <spectrum> tag.
+   // Each spectrum is written whole, so its tag is at offset 0.
    mzml_writer_t out;
    mzml_writer_init(&out, output_fd);
    const size_t at_start = 0;
