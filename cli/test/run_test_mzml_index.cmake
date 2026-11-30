@@ -4,7 +4,7 @@
 #      lands on the matching <spectrum id>/<chromatogram id> and whose
 #      <indexListOffset> lands on <indexList>; the content up to </mzML> is
 #      unchanged, and the .msz keeps the version it had before (0.2 with the
-#      default byte shuffle; no format bump).
+#      default byte shuffle; nothing is stored, so no format bump).
 #   2. --extract from mzML and from msz input indexes only the extracted
 #      spectra, at their offsets in the output.
 #   3. A non-indexed mzML still round-trips byte-for-byte.

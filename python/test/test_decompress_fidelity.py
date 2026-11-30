@@ -8,8 +8,6 @@ On failure these report where and how the output diverges, because the known
 failure is Windows-only and reachable only through CI.
 """
 
-import filecmp
-
 import pytest
 
 from mscompress import read
@@ -55,17 +53,19 @@ def test_committed_msz_decompresses_byte_identically(
     """A committed .msz must decompress to exactly the mzML it was made from.
 
     Round-trip tests cannot catch a platform that encodes and decodes with a
-    matching deviation; only committed bytes can.
+    matching deviation; only committed bytes can. Compared up to </mzML>:
+    decompression rebuilds the index after it (see mzml_body).
     """
     restored_path = tmp_path / "restored.mzML"
 
     with read(msz_file_path) as msz:
         msz.decompress(restored_path)
 
-    if not filecmp.cmp(mzml_file_path, restored_path, shallow=False):
-        with open(mzml_file_path, "rb") as f:
-            expected = f.read()
-        pytest.fail(_describe_difference(expected, restored_path.read_bytes()))
+    with open(mzml_file_path, "rb") as f:
+        expected = mzml_body(f.read())
+    actual = mzml_body(restored_path.read_bytes())
+    if actual != expected:
+        pytest.fail(_describe_difference(expected, actual))
 
 
 def test_roundtrip_decompresses_byte_identically(mzml_file_path, tmp_path):

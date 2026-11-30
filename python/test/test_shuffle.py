@@ -82,7 +82,8 @@ def test_checked_in_shuffled_fixture_decompresses(
     with read(shuffled_msz_file_path) as msz:
         msz.decompress(restored_path)
 
-    assert filecmp.cmp(mzml_file_path, restored_path, shallow=False)
+    with open(mzml_file_path, "rb") as a:
+        assert mzml_body(a.read()) == mzml_body(restored_path.read_bytes())
 
 
 def test_checked_in_unshuffled_fixture_decompresses(
@@ -96,7 +97,8 @@ def test_checked_in_unshuffled_fixture_decompresses(
     with read(msz_file_path) as msz:
         msz.decompress(restored_path)
 
-    assert filecmp.cmp(mzml_file_path, restored_path, shallow=False)
+    with open(mzml_file_path, "rb") as a:
+        assert mzml_body(a.read()) == mzml_body(restored_path.read_bytes())
 
 
 def test_shuffle_skipped_for_lossy_stream(mzml_file_path, tmp_path):
