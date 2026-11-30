@@ -622,8 +622,6 @@ char* extract_spectrum_last_xml(char* input_map, ZSTD_DCtx* dctx,
       decmp_xml = xml_blk_len->cache;
    lru_touch_block(lru, xml_blk_len);
 
-   // Up to and including "</spectrum>", nothing after it: the next byte may
-   // be the next spectrum's "<" when the source has no whitespace between.
    *out_len = spectrum_end - xml_start_position;
    res = malloc(*out_len);
    memcpy(res, decmp_xml + xml_buff_offset, *out_len);
