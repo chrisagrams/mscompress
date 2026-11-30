@@ -788,17 +788,38 @@ void encode_base64(zlib_block_t* zblk, char* dest, size_t src_len,
 
 // char* encode_binary(char** src, int compression_method, size_t* out_len);
 
+/* mzml_index.c */
+
+typedef struct {
+   char* data;
+   size_t len, cap;
+} mzml_buf_t;
+
+typedef struct {
+   int fd;
+   uint64_t written;
+   int failed;        /* keep the stored index */
+   mzml_buf_t spec;   /* <offset> entries */
+   mzml_buf_t chrom;
+   uint64_t n_spec, n_chrom;
+} mzml_writer_t;
+
+void mzml_writer_init(mzml_writer_t* w, int fd);
+void mzml_writer_write(mzml_writer_t* w, const char* buf, size_t len,
+                       const size_t* spec, size_t n_spec);
+void mzml_writer_write_footer(mzml_writer_t* w, const char* buf, size_t len);
+void mzml_writer_free(mzml_writer_t* w);
+
 /* extract.c */
-void extract_mzml(char* input_map, divisions_t* divisions, int output_fd);
 void extract_msz(char* input_map, size_t input_filesize, long* indicies,
                  long indicies_length, uint32_t* scans, long scans_length,
                  uint16_t ms_level, int output_fd);
 
-void extract_mzml_filtered(char* input_map, size_t input_filesize,
-                           long* indicies, long indicies_length,
-                           uint32_t* scans, long scans_length,
-                           uint16_t ms_level, division_t* division,
-                           int output_fd);
+int extract_mzml_filtered(char* input_map, size_t input_filesize,
+                          long* indicies, long indicies_length,
+                          uint32_t* scans, long scans_length,
+                          uint16_t ms_level, division_t* division,
+                          int output_fd);
 
 char* extract_spectrum_mz(char* input_map, ZSTD_DCtx* dctx, data_format_t* df,
                           block_len_queue_t* mz_binary_block_lens,
@@ -892,6 +913,11 @@ typedef struct {
 
    char* ret;
    size_t ret_len;
+
+   /* mzML index: offset in ret of spectrum k's tag, and of the footer. */
+   size_t* spec;
+   size_t n_spec;
+   size_t footer_off;
 
 } decompress_args_t;
 

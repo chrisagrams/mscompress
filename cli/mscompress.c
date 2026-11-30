@@ -604,12 +604,21 @@ int main(int argc, char* argv[]) {
       case EXTRACT: {
          MSZ_INFO("\nExtracting ...\n");
 
-         arguments.threads = -1,  // force single threaded
-             preprocess_mzml(input_map, input_filesize,
-                             &(arguments.blocksize), &arguments, &df,
-                             &divisions);
-
-         extract_mzml(input_map, divisions, local_fds[1]);
+         df = pattern_detect(input_map);
+         division_t* whole =
+             df ? scan_mzml(input_map, df, input_filesize, MSLEVEL | SCANNUM)
+                : NULL;
+         if (whole == NULL) {
+            error_status = 1;
+            break;
+         }
+         if (extract_mzml_filtered(input_map, input_filesize, arguments.indices,
+                                   arguments.indices_length, arguments.scans,
+                                   arguments.scans_length,
+                                   (uint16_t)arguments.ms_level, whole,
+                                   local_fds[1]))
+            error_status = 1;
+         dealloc_division(whole);
          break;
       };
       case EXTRACT_MSZ: {

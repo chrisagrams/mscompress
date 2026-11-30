@@ -224,6 +224,15 @@ decompress_args_t* alloc_decompress_args(
    r->ret = NULL;
    r->ret_len = 0;
 
+   r->n_spec = (size_t)division->spectra->total_spec;
+   r->footer_off = 0;
+   r->spec = malloc((r->n_spec + 1) * sizeof(size_t));
+   if (r->spec == NULL) {
+      MSZ_ERROR("alloc_decompress_args: malloc() error.\n");
+      free(r);
+      return NULL;
+   }
+
    return r;
 }
 
@@ -235,6 +244,7 @@ void dealloc_decompress_args(decompress_args_t* args) {
    if (args) {
       if (args->ret)
          free(args->ret);
+      free(args->spec);
       if (args->xml_blk)
          dealloc_block_len(args->xml_blk);
       if (args->mz_binary_blk)
@@ -434,6 +444,13 @@ void* decompress_routine(void* args) {
             }
             db_args->ret = buff;
             memcpy(buff + buff_off, decmp_xml + xml_off, curr_len);
+            /* Segment 2k holds spectrum k's tag; segment 2n starts the footer. */
+            if (xml_i / 2 < division->spectra->total_spec)
+               db_args->spec[xml_i / 2] =
+                   buff_off + (division->spectra->start_positions[xml_i / 2] -
+                               curr_dp->start_positions[xml_i]);
+            else if (xml_i == 2 * (int64_t)division->spectra->total_spec)
+               db_args->footer_off = buff_off;
             xml_off += curr_len;
             buff_off += curr_len;
             xml_i++;
@@ -642,6 +659,9 @@ int decompress_msz(char* input_map, size_t input_filesize,
 
    double start, stop;
 
+   mzml_writer_t out;
+   mzml_writer_init(&out, fd);
+
    for (i = 0; i < divisions->n_divisions; i++) {
       xml_blk = pop_block_len(xml_block_lens);
       mz_binary_blk = pop_block_len(mz_binary_block_lens);
@@ -698,10 +718,20 @@ int decompress_msz(char* input_map, size_t input_filesize,
       for (i = divisions_used; i < divisions_used + threads; i++) {
          if (args[i]->ret == NULL || args[i]->ret_len == -1) {
             MSZ_ERROR("decompress_msz: Decompression failed for division %d.\n", i);
+            mzml_writer_free(&out);
             return -1;
          }
          start = get_time();
-         write_to_file(fd, args[i]->ret, args[i]->ret_len);
+         if (i < divisions->n_divisions - 1) {
+            mzml_writer_write(&out, args[i]->ret, args[i]->ret_len,
+                              args[i]->spec, args[i]->n_spec);
+         } else {
+            size_t f = args[i]->footer_off;
+            mzml_writer_write(&out, args[i]->ret, f, args[i]->spec,
+                              args[i]->n_spec);
+            mzml_writer_write_footer(&out, args[i]->ret + f,
+                                     args[i]->ret_len - f);
+         }
          stop = get_time();
 
          MSZ_INFO("\tWrote %ld bytes to disk (%1.2fmb/s)\n", args[i]->ret_len,

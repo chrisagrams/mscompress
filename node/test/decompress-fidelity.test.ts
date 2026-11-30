@@ -14,7 +14,7 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { read, MZMLFile, MSZFile } from "../src/index.js";
-import { MZML_PATH, MSZ_PATH } from "./fixtures.js";
+import { MZML_PATH, MSZ_PATH, mzmlBody } from "./fixtures.js";
 
 const tmpDirs = new Set<string>();
 
@@ -87,9 +87,10 @@ function decompressToBuffer(mszPath: string, prefix: string): Buffer {
 describe("decompression byte fidelity", () => {
   it("decompresses a committed .msz to exactly its source mzML", () => {
     // Round-trip tests cannot catch a platform that encodes and decodes with a
-    // matching deviation; only committed bytes can.
-    const expected = fs.readFileSync(MZML_PATH);
-    const actual = decompressToBuffer(MSZ_PATH, "mscompress-fidelity-committed-");
+    // matching deviation; only committed bytes can. Compared up to </mzML>:
+    // decompression rebuilds the index after it (see mzmlBody).
+    const expected = mzmlBody(fs.readFileSync(MZML_PATH));
+    const actual = mzmlBody(decompressToBuffer(MSZ_PATH, "mscompress-fidelity-committed-"));
 
     expect(actual.equals(expected), describeDifference(expected, actual)).toBe(true);
   });
@@ -110,8 +111,10 @@ describe("decompression byte fidelity", () => {
       file.close();
     }
 
-    const expected = fs.readFileSync(MZML_PATH);
-    const actual = decompressToBuffer(mszPath, "mscompress-fidelity-roundtrip-out-");
+    // Decompression rebuilds the index after </mzML>, and test.mzML's own
+    // index is stale, so compare the content up to there.
+    const expected = mzmlBody(fs.readFileSync(MZML_PATH));
+    const actual = mzmlBody(decompressToBuffer(mszPath, "mscompress-fidelity-roundtrip-out-"));
 
     expect(actual.equals(expected), describeDifference(expected, actual)).toBe(true);
   });
