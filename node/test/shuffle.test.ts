@@ -86,9 +86,9 @@ describe("byte shuffle", () => {
     }
 
     // Up to </mzML>: the index after it is rebuilt (see mzmlBody).
-    expect(
-      mzmlBody(fs.readFileSync(restored)).equals(mzmlBody(fs.readFileSync(MZML_PATH))),
-    ).toBe(true);
+    expect(mzmlBody(fs.readFileSync(restored)).equals(mzmlBody(fs.readFileSync(MZML_PATH)))).toBe(
+      true
+    );
   });
 
   it("decompresses the checked-in shuffled fixture", () => {
@@ -106,7 +106,9 @@ describe("byte shuffle", () => {
       msz.close();
     }
 
-    expect(fs.readFileSync(restored).equals(fs.readFileSync(MZML_PATH))).toBe(true);
+    expect(mzmlBody(fs.readFileSync(restored)).equals(mzmlBody(fs.readFileSync(MZML_PATH)))).toBe(
+      true
+    );
   });
 
   // Paired with the shuffled-fixture test above. Both decode a committed .msz
@@ -125,7 +127,9 @@ describe("byte shuffle", () => {
       msz.close();
     }
 
-    expect(fs.readFileSync(restored).equals(fs.readFileSync(MZML_PATH))).toBe(true);
+    expect(mzmlBody(fs.readFileSync(restored)).equals(mzmlBody(fs.readFileSync(MZML_PATH)))).toBe(
+      true
+    );
   });
 
   it("refuses an .msz claiming an unsupported version", () => {

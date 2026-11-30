@@ -87,9 +87,10 @@ function decompressToBuffer(mszPath: string, prefix: string): Buffer {
 describe("decompression byte fidelity", () => {
   it("decompresses a committed .msz to exactly its source mzML", () => {
     // Round-trip tests cannot catch a platform that encodes and decodes with a
-    // matching deviation; only committed bytes can.
-    const expected = fs.readFileSync(MZML_PATH);
-    const actual = decompressToBuffer(MSZ_PATH, "mscompress-fidelity-committed-");
+    // matching deviation; only committed bytes can. Compared up to </mzML>:
+    // decompression rebuilds the index after it (see mzmlBody).
+    const expected = mzmlBody(fs.readFileSync(MZML_PATH));
+    const actual = mzmlBody(decompressToBuffer(MSZ_PATH, "mscompress-fidelity-committed-"));
 
     expect(actual.equals(expected), describeDifference(expected, actual)).toBe(true);
   });
