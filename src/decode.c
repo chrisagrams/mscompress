@@ -36,21 +36,54 @@ char* base64_alloc(size_t size) {
    return r;
 }
 
-/**
- * @brief Decodes a base64-encoded string into a destination buffer.
- * @param src Pointer to the beginning of the base64 string (may be a substring
- *            within a larger buffer; not required to be null-terminated).
- * @param dest Pre-allocated destination buffer for the decoded binary output.
- * @param src_len Length of the base64 string in bytes.
- * @param out_len Pointer to a variable that receives the length of the decoded output.
- */
 static int is_b64_whitespace(char c) {
    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
 }
 
-/* Decode after dropping whitespace, which xs:base64Binary allows (e.g.
- * 76-column wrapping). Returns libbase64's status, or 0 if nothing was
- * removed, since a retry would fail the same way. */
+/* Decode line-wrapped base64 (e.g. 76 columns), which xs:base64Binary allows.
+ * Lines are found with memchr and streamed into libbase64 with whitespace
+ * trimmed from their ends, so nothing is copied. Returns 0 if any line has
+ * whitespace inside it or is invalid. */
+static int decode_base64_lines(const char* src, size_t src_len, char* dest,
+                               size_t* out_len) {
+   struct base64_state state;
+   base64_stream_decode_init(&state, 0);
+
+   const char* p = src;
+   const char* end = src + src_len;
+   size_t total = 0;
+
+   while (p < end) {
+      const char* nl = memchr(p, '\n', (size_t)(end - p));
+      const char* line_end = nl ? nl : end;
+
+      const char* a = p;
+      while (a < line_end && is_b64_whitespace(*a))
+         a++;
+      const char* b = line_end;
+      while (b > a && is_b64_whitespace(b[-1]))
+         b--;
+
+      if (b > a) {
+         size_t n = 0;
+         if (!base64_stream_decode(&state, a, (size_t)(b - a), dest + total,
+                                   &n))
+            return 0;
+         total += n;
+      }
+      p = nl ? nl + 1 : end;
+   }
+
+   /* Same end-of-input check base64_decode() does. */
+   if (state.bytes != 0)
+      return 0;
+
+   *out_len = total;
+   return 1;
+}
+
+/* Slow path: drop every whitespace character, then decode. Returns 0 if
+ * nothing was removed, since a retry would fail the same way. */
 static int decode_base64_stripped(const char* src, size_t src_len, char* dest,
                                   size_t* out_len) {
    char* compact = malloc(src_len);
@@ -72,11 +105,25 @@ static int decode_base64_stripped(const char* src, size_t src_len, char* dest,
    return ret;
 }
 
+/**
+ * @brief Decodes a base64-encoded string into a destination buffer.
+ *
+ * Whitespace in the input (e.g. line wrapping) is ignored. If the input is
+ * still invalid, a warning is logged and `*out_len` is set to 0.
+ *
+ * @param src Pointer to the beginning of the base64 string (may be a substring
+ *            within a larger buffer; not required to be null-terminated).
+ * @param dest Pre-allocated destination buffer for the decoded binary output.
+ * @param src_len Length of the base64 string in bytes.
+ * @param out_len Pointer to a variable that receives the length of the decoded output.
+ */
 void decode_base64(char* src, char* dest, size_t src_len, size_t* out_len)
 {
    int b64_ret = base64_decode(src, src_len, dest, out_len, 0);
 
-   /* libbase64 rejects whitespace; only pay for stripping when it fails. */
+   /* libbase64 rejects whitespace, so unwrapped input never gets here. */
+   if (b64_ret == 0)
+      b64_ret = decode_base64_lines(src, src_len, dest, out_len);
    if (b64_ret == 0)
       b64_ret = decode_base64_stripped(src, src_len, dest, out_len);
 

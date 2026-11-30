@@ -15,22 +15,47 @@ import pytest
 from mscompress import MSZFile, read
 
 
-def _wrap(match: re.Match) -> str:
-    b64 = match.group(2).strip()
-    lines = "\n".join(b64[i : i + 76] for i in range(0, len(b64), 76))
-    return match.group(1) + lines + match.group(3)
+def _chunks(b64: str, width: int) -> list[str]:
+    return [b64[i : i + width] for i in range(0, len(b64), width)]
 
 
-@pytest.fixture(params=["test.mzML", "sciex_ttof6600_100.mzML"])
+# How each style lays out the base64 text inside <binary>.
+_STYLES = {
+    # Spec-conventional 76-column wrapping.
+    "lf76": lambda b64: "\n".join(_chunks(b64, 76)),
+    # CRLF line endings with indented lines (whitespace at line ends).
+    "crlf_indented": lambda b64: "\r\n"
+    + "".join(f"    {line}\r\n" for line in _chunks(b64, 64))
+    + "  ",
+    # Whitespace inside lines, which the line-based fast path can't take.
+    "interior_spaces": lambda b64: " ".join(_chunks(b64, 4)),
+}
+
+_CASES = [
+    ("test.mzML", "lf76"),
+    ("sciex_ttof6600_100.mzML", "lf76"),
+    ("sciex_ttof6600_100.mzML", "crlf_indented"),
+    ("sciex_ttof6600_100.mzML", "interior_spaces"),
+]
+
+
+@pytest.fixture(params=_CASES, ids=[f"{f}-{s}" for f, s in _CASES])
 def wrapped_pair(request, test_data_dir, tmp_path):
-    """(original path, wrapped copy path); covers the no-comp and zlib paths."""
-    original = f"{test_data_dir}/{request.param}"
-    with open(original, encoding="utf-8") as f:
+    """(original path, rewrapped copy path); covers the no-comp and zlib paths."""
+    name, style = request.param
+    original = f"{test_data_dir}/{name}"
+    with open(original, encoding="utf-8", newline="") as f:
         text = f.read()
-    wrapped_text = re.sub(r"(<binary>)([^<]*)(</binary>)", _wrap, text)
+    layout = _STYLES[style]
+    wrapped_text = re.sub(
+        r"(<binary>)([^<]*)(</binary>)",
+        lambda m: m.group(1) + layout(m.group(2).strip()) + m.group(3),
+        text,
+    )
     assert wrapped_text != text
-    wrapped = tmp_path / f"wrapped_{request.param}"
-    wrapped.write_text(wrapped_text, encoding="utf-8")
+    wrapped = tmp_path / f"{style}_{name}"
+    with open(wrapped, "w", encoding="utf-8", newline="") as f:
+        f.write(wrapped_text)
     return original, str(wrapped)
 
 
