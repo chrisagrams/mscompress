@@ -799,32 +799,29 @@ typedef struct {
  * </mzML> with one that matches the output (see mzml_index.c). */
 typedef struct {
    int fd;
-   uint64_t written;  /* bytes written up to and including </mzML> */
-   int past_end;      /* </mzML> seen: further bytes are held in `tail` */
-   int failed;        /* out of memory: pass everything through unchanged */
+   uint64_t written;  /* bytes written so far */
+   int failed;        /* index cannot be rebuilt: keep the stored one */
    mzml_buf_t spec;   /* <offset> entries of the spectrum index */
    mzml_buf_t chrom;  /* <offset> entries of the chromatogram index */
-   uint64_t n_spec, n_chrom, missed;
-   mzml_buf_t carry;  /* tag split across writes, starting at carry_off */
-   uint64_t carry_off;
-   mzml_buf_t tail;   /* bytes after </mzML> */
+   uint64_t n_spec, n_chrom;
 } mzml_writer_t;
 
 void mzml_writer_init(mzml_writer_t* w, int fd);
-void mzml_writer_write(mzml_writer_t* w, const char* buf, size_t len);
-void mzml_writer_finish(mzml_writer_t* w);
+void mzml_writer_write(mzml_writer_t* w, const char* buf, size_t len,
+                       const size_t* spec, size_t n_spec);
+void mzml_writer_write_footer(mzml_writer_t* w, const char* buf, size_t len);
+void mzml_writer_free(mzml_writer_t* w);
 
 /* extract.c */
-void extract_mzml(char* input_map, divisions_t* divisions, int output_fd);
 void extract_msz(char* input_map, size_t input_filesize, long* indicies,
                  long indicies_length, uint32_t* scans, long scans_length,
                  uint16_t ms_level, int output_fd);
 
-void extract_mzml_filtered(char* input_map, size_t input_filesize,
-                           long* indicies, long indicies_length,
-                           uint32_t* scans, long scans_length,
-                           uint16_t ms_level, division_t* division,
-                           int output_fd);
+int extract_mzml_filtered(char* input_map, size_t input_filesize,
+                          long* indicies, long indicies_length,
+                          uint32_t* scans, long scans_length,
+                          uint16_t ms_level, division_t* division,
+                          int output_fd);
 
 char* extract_spectrum_mz(char* input_map, ZSTD_DCtx* dctx, data_format_t* df,
                           block_len_queue_t* mz_binary_block_lens,
@@ -918,6 +915,13 @@ typedef struct {
 
    char* ret;
    size_t ret_len;
+
+   /* For the mzML index: spec[k] is where spectrum k's <spectrum> tag is in
+    * ret; footer_off is where the XML after the division's last spectrum
+    * starts (in the last division, the rest of the file). */
+   size_t* spec;
+   size_t n_spec;
+   size_t footer_off;
 
 } decompress_args_t;
 

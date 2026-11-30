@@ -7,16 +7,12 @@
  * extraction drops spectra, so a tail copied from the source would point at
  * the wrong bytes.
  *
- * mzml_writer_t sits between the code that reconstructs an mzML file and the
- * output fd. It records the output offset of every <spectrum>/<chromatogram>
- * opening tag as the bytes go by and holds back whatever follows </mzML>. When
- * that held-back tail is an indexedmzML index, mzml_writer_finish() writes a
- * fresh one instead; anything else (plain mzML) is written unchanged. Nothing
- * is stored in the .msz, so archives written by any version get a correct
- * index.
- *
- * Opening tags are found lexically: outside comments and CDATA, '<' only
- * starts markup, and base64 binaries never contain it.
+ * mzml_writer_t writes a reconstructed mzML file and builds a fresh index for
+ * it. The code doing the writing already knows where each <spectrum> starts
+ * (from the stored spectrum positions), and passes those offsets along with
+ * the bytes. Chromatograms and </mzML> are only ever in the XML after the last
+ * spectrum (the footer), which mzml_writer_write_footer() scans. Nothing is
+ * stored in the .msz, so archives written by any version get a correct index.
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -24,11 +20,6 @@
 #include <string.h>
 
 #include "mscompress.h"
-
-#define MZML_END "</mzML>"
-#define MZML_END_LEN 7
-/* Longest partial tag carried between writes (opening tags are far shorter). */
-#define MZML_MAX_TAG (1 << 20)
 
 static int is_ws(char c) {
    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
@@ -81,14 +72,16 @@ static void buf_free(mzml_buf_t* b) {
  * The idRef is the element's id attribute, copied as written (it is already
  * XML-escaped).
  *
- * @param tag The complete opening tag, "<spectrum ...>" or "<chromatogram ...>".
- * @param len Length of tag, through its '>'.
+ * @param tag Start of the opening tag, "<spectrum ..." or "<chromatogram ...".
+ * @param avail Bytes readable from tag.
  * @return 0 on success, 1 if no id attribute was found or on allocation failure.
  */
-static int add_entry(mzml_buf_t* out, const char* tag, size_t len,
+static int add_entry(mzml_buf_t* out, const char* tag, size_t avail,
                      uint64_t offset) {
-   const char* end = tag + len;
+   const char* end = memchr(tag, '>', avail);
    const char* id = NULL;
+   if (end == NULL)
+      return 1;
    for (const char* p = tag; (p = find_bytes(p, end, "id=", 3)) != NULL;
         p += 3) {
       if (is_ws(p[-1])) {
@@ -123,119 +116,30 @@ static int add_entry(mzml_buf_t* out, const char* tag, size_t len,
    return buf_append(out, num, (size_t)n);
 }
 
-/**
- * @brief Handles one complete tag ("<" through ">") at output offset `offset`.
- * @return 1 if the tag is </mzML>, otherwise 0.
- */
-static int on_tag(mzml_writer_t* w, const char* tag, size_t len,
-                  uint64_t offset) {
-   if (is_open_tag(tag, len, "<spectrum", 9)) {
-      if (add_entry(&w->spec, tag, len, offset) == 0)
-         w->n_spec++;
-      else
-         w->missed++;
-   } else if (is_open_tag(tag, len, "<chromatogram", 13)) {
-      if (add_entry(&w->chrom, tag, len, offset) == 0)
-         w->n_chrom++;
-      else
-         w->missed++;
-   } else if (len == MZML_END_LEN && memcmp(tag, MZML_END, MZML_END_LEN) == 0) {
-      return 1;
-   }
-   return 0;
-}
-
-/* Gives up on the rebuild: writes what was held back and passes the rest
- * through, so the output is what it would have been without the writer. */
-static void give_up(mzml_writer_t* w) {
-   MSZ_WARN("mzml_writer: out of memory; writing the stored index unchanged.\n");
-   w->failed = 1;
-   if (w->tail.len > 0)
-      write_to_file(w->fd, w->tail.data, w->tail.len);
-   w->tail.len = 0;
-}
-
-/**
- * @brief Scans buf (written at output offset w->written) for tags.
- * @return Bytes of buf up to and including </mzML>, or len if it is not in buf.
- */
-static size_t scan(mzml_writer_t* w, const char* buf, size_t len) {
-   const char* p = buf;
-   const char* end = buf + len;
-
-   /* Finish a tag left open by the previous write. */
-   if (w->carry.len > 0) {
-      const char* gt = memchr(p, '>', len);
-      size_t n = gt ? (size_t)(gt - p) + 1 : len;
-      if (buf_append(&w->carry, p, n)) {
-         give_up(w);
-         return len;
-      }
-      if (gt == NULL) {
-         if (w->carry.len > MZML_MAX_TAG)  // not a tag we can use: drop it
-            w->carry.len = 0;
-         return len;
-      }
-      w->past_end = on_tag(w, w->carry.data, w->carry.len, w->carry_off);
-      w->carry.len = 0;
-      p = gt + 1;
-      if (w->past_end)
-         return (size_t)(p - buf);
-   }
-
-   while (p < end && (p = memchr(p, '<', (size_t)(end - p))) != NULL) {
-      const char* gt = memchr(p, '>', (size_t)(end - p));
-      if (gt == NULL) {
-         w->carry_off = w->written + (uint64_t)(p - buf);
-         if (buf_append(&w->carry, p, (size_t)(end - p)))
-            give_up(w);
-         return len;
-      }
-      w->past_end =
-          on_tag(w, p, (size_t)(gt - p) + 1, w->written + (uint64_t)(p - buf));
-      if (w->past_end)
-         return (size_t)(gt + 1 - buf);
-      p = gt + 1;
-   }
-   return len;
-}
-
 void mzml_writer_init(mzml_writer_t* w, int fd) {
    memset(w, 0, sizeof(*w));
    w->fd = fd;
 }
 
-/**
- * @brief Writes len bytes of a reconstructed mzML file to the writer's fd.
- *
- * Bytes after </mzML> are held back until mzml_writer_finish().
- */
-void mzml_writer_write(mzml_writer_t* w, const char* buf, size_t len) {
-   if (len == 0)
-      return;
-   if (w->failed) {
-      write_to_file(w->fd, (char*)buf, len);
-      return;
-   }
-   if (w->past_end) {
-      if (buf_append(&w->tail, buf, len)) {
-         give_up(w);
-         write_to_file(w->fd, (char*)buf, len);
-      }
-      return;
-   }
+void mzml_writer_free(mzml_writer_t* w) {
+   buf_free(&w->spec);
+   buf_free(&w->chrom);
+}
 
-   size_t body = scan(w, buf, len);
-   write_to_file(w->fd, (char*)buf, body);
-   w->written += body;
-   if (body < len) {
-      if (w->failed)
-         write_to_file(w->fd, (char*)buf + body, len - body);
-      else if (buf_append(&w->tail, buf + body, len - body)) {
-         give_up(w);
-         write_to_file(w->fd, (char*)buf + body, len - body);
-      }
+/**
+ * @brief Writes part of a reconstructed mzML file before its footer.
+ * @param spec Offsets within buf of the <spectrum> tags it contains.
+ */
+void mzml_writer_write(mzml_writer_t* w, const char* buf, size_t len,
+                       const size_t* spec, size_t n_spec) {
+   for (size_t i = 0; i < n_spec && !w->failed; i++) {
+      if (add_entry(&w->spec, buf + spec[i], len - spec[i], w->written + spec[i]))
+         w->failed = 1;
+      else
+         w->n_spec++;
    }
+   write_to_file(w->fd, (char*)buf, len);
+   w->written += len;
 }
 
 /**
@@ -245,7 +149,7 @@ void mzml_writer_write(mzml_writer_t* w, const char* buf, size_t len) {
  * byte-for-byte. <fileChecksum> is copied from the source tail, so it is stale
  * whenever the output differs from the source (recomputing it is #302).
  */
-static void write_index(mzml_writer_t* w) {
+static void write_index(mzml_writer_t* w, const char* tail, size_t tail_len) {
    mzml_buf_t out = {0};
    char tmp[128];
    int n;
@@ -271,8 +175,8 @@ static void write_index(mzml_writer_t* w) {
                 w->written + 3);
    ok = ok && !buf_append(&out, tmp, (size_t)n);
 
-   const char* end = w->tail.data + w->tail.len;
-   const char* cs = find_bytes(w->tail.data, end, "<fileChecksum>", 14);
+   const char* end = tail + tail_len;
+   const char* cs = find_bytes(tail, end, "<fileChecksum>", 14);
    const char* ce = cs ? find_bytes(cs, end, "</fileChecksum>", 15) : NULL;
    if (ce != NULL) {
       ok = ok && !buf_append(&out, "  ", 2);
@@ -286,35 +190,50 @@ static void write_index(mzml_writer_t* w) {
    else {
       MSZ_WARN("mzml_writer: out of memory; writing the stored index "
                "unchanged.\n");
-      write_to_file(w->fd, w->tail.data, w->tail.len);
+      write_to_file(w->fd, (char*)tail, tail_len);
    }
    buf_free(&out);
 }
 
 /**
- * @brief Writes what follows </mzML> and frees the writer's buffers.
+ * @brief Writes the rest of the file: the XML after the last spectrum.
  *
- * An indexedmzML index there is replaced by one of the output just written;
- * anything else is written as it was.
+ * Indexes the chromatograms in it and writes it up to </mzML>. When an
+ * indexedmzML index follows, it is replaced by one of the output just
+ * written; anything else is written as it was. Frees the writer's buffers.
  */
-void mzml_writer_finish(mzml_writer_t* w) {
-   const char* p = w->tail.data;
-   const char* end = p + w->tail.len;
-   while (p < end && is_ws(*p))
-      p++;
+void mzml_writer_write_footer(mzml_writer_t* w, const char* buf, size_t len) {
+   const char* end = buf + len;
+   const char* close = find_bytes(buf, end, "</mzML>", 7);
+   const char* body_end = close ? close + 7 : end;
 
-   if (!w->failed && (size_t)(end - p) >= 10 &&
-       memcmp(p, "<indexList", 10) == 0) {
-      if (w->missed > 0)
-         MSZ_WARN("mzml_writer: %" PRIu64 " element(s) have no id and are "
-                  "missing from the rebuilt index.\n", w->missed);
-      write_index(w);
-   } else if (w->tail.len > 0) {
-      write_to_file(w->fd, w->tail.data, w->tail.len);
+   for (const char* c = buf;
+        !w->failed && (c = find_bytes(c, body_end, "<chromatogram", 13)) != NULL;
+        c += 13) {
+      if (!is_open_tag(c, (size_t)(end - c), "<chromatogram", 13))
+         continue;
+      if (add_entry(&w->chrom, c, (size_t)(end - c), w->written + (size_t)(c - buf)))
+         w->failed = 1;
+      else
+         w->n_chrom++;
    }
 
-   buf_free(&w->spec);
-   buf_free(&w->chrom);
-   buf_free(&w->carry);
-   buf_free(&w->tail);
+   size_t body = (size_t)(body_end - buf);
+   write_to_file(w->fd, (char*)buf, body);
+   w->written += body;
+
+   const char* tail = body_end;
+   const char* p = tail;
+   while (p < end && is_ws(*p))
+      p++;
+   int indexed = (size_t)(end - p) >= 10 && memcmp(p, "<indexList", 10) == 0;
+   if (indexed && w->failed)
+      MSZ_WARN("mzml_writer: could not rebuild the index; writing the stored "
+               "one unchanged.\n");
+   if (indexed && !w->failed)
+      write_index(w, tail, (size_t)(end - tail));
+   else if (end > tail)
+      write_to_file(w->fd, (char*)tail, (size_t)(end - tail));
+
+   mzml_writer_free(w);
 }
