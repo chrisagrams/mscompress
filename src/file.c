@@ -25,12 +25,14 @@
 #include <Windows.h>
 #include <fcntl.h>
 #include <io.h>
+#include <share.h>
 #define close _close
 #define read _read
 #define write _write
 #define lseek64 _lseeki64
 #define ssize_t int
 #else
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -821,31 +823,84 @@ char* strip_or_append_extension(char* input) {
 }
 
 /**
- * @brief Opens output file at path for writing.
- *        Sets correct flags when opening in Windows to avoid newline
- * translation.
+ * @brief Opens path for writing, truncating it only once this process holds
+ *        an exclusive lock on it.
+ *
+ * Opening with O_TRUNC directly lets a second writer wipe a file another
+ * process is still writing, and with O_APPEND both writers' output then
+ * interleaves into a corrupt file (#303). Instead, the file is opened without
+ * O_TRUNC, locked (flock / Windows share mode), and only then truncated. If
+ * another process holds the lock, the open fails. Existing files are still
+ * overwritten when no one else is writing them.
+ *
+ * @param path Path of output file.
+ * @param append Non-zero to open with O_APPEND.
+ * @return int File descriptor on success. Value < 0 on error.
+ */
+static int open_locked_output(char* path, int append) {
+   int fd = -1;
+   if (!path) return -1;
+
+#ifdef _WIN32
+   /* _SH_DENYWR makes a concurrent writer's open fail before it can truncate.
+    */
+   int flags = _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY;
+   if (append) flags |= _O_APPEND;
+   errno_t err = _sopen_s(&fd, path, flags, _SH_DENYWR, _S_IREAD | _S_IWRITE);
+   if (err != 0) {
+      if (err == EACCES)
+         MSZ_WARN(
+             "Output file '%s' is in use by another process; refusing to "
+             "write to it.\n",
+             path);
+      else
+         MSZ_WARN("Error in opening output file descriptor. (%s)\n",
+                  strerror(err));
+      return -1;
+   }
+#else
+   int flags = O_WRONLY | O_CREAT;
+   if (append) flags |= O_APPEND;
+   fd = open(path, flags, 0666);
+   if (fd < 0) {
+      MSZ_WARN("Error in opening output file descriptor. (%s)\n",
+               strerror(errno));
+      return -1;
+   }
+
+   /* The lock is held until the fd is closed (or the process exits). Only a
+    * conflicting lock is fatal; filesystems/devices that do not support
+    * locking fall back to the previous unlocked behavior. */
+   if (flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) {
+      MSZ_WARN(
+          "Output file '%s' is in use by another process; refusing to write "
+          "to it.\n",
+          path);
+      close(fd);
+      return -1;
+   }
+
+   struct stat st;
+   if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && ftruncate(fd, 0) != 0) {
+      MSZ_WARN("Error truncating output file '%s'. (%s)\n", path,
+               strerror(errno));
+      close(fd);
+      return -1;
+   }
+#endif
+
+   return fd;
+}
+
+/**
+ * @brief Opens output file at path for writing (append mode, binary on
+ * Windows). An existing file is overwritten unless another process is
+ * currently writing it, in which case this fails.
  *
  * @param path Path of output file.
  * @return int File descriptor (integer) on success. Value < 0 on error.
  */
-int open_output_file(char* path) {
-   int fd = -1;
-
-   if (path) {
-#ifdef _WIN32
-      fd = _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_APPEND | _O_BINARY,
-                 0666);  // open in binary mode to avoid newline translation in
-                         // Windows.
-#else
-      fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0666);
-#endif
-      if (fd < 0)
-         MSZ_WARN("Error in opening output file descriptor. (%s)\n",
-                 strerror(errno));
-   }
-
-   return fd;
-}
+int open_output_file(char* path) { return open_locked_output(path, 1); }
 
 /**
  * @brief Closes a file descriptor.
@@ -961,8 +1016,7 @@ int prepare_fds(char* input_path, char** output_path, char* debug_output,
    }
 
    if (debug_output) {
-      fds[2] =
-          open(debug_output, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0666);
+      fds[2] = open_output_file(debug_output);
       MSZ_INFO("\tDEBUG OUTPUT: %s\n", debug_output);
    }
 
@@ -987,25 +1041,25 @@ int prepare_fds(char* input_path, char** output_path, char* debug_output,
    if (type != COMPRESS && type != DECOMPRESS && type != EXTERNAL)
       MSZ_ERROR("Cannot determine file type.\n");
 
-   if (*output_path) {
-      output_fd = open_output_file(*output_path);
-      fds[1] = output_fd;
-      return type;
+   if (!*output_path) {
+      if (type == COMPRESS)
+         *output_path = change_extension(input_path, ".msz\0");
+      else if (type == EXTERNAL)
+         *output_path = append_extension(input_path, ".msz\0");
+      else if (type == DECOMPRESS)
+         *output_path = strip_or_append_extension(input_path);
    }
 
-   if (type == COMPRESS)
-      *output_path = change_extension(input_path, ".msz\0");
-   else if (type == EXTERNAL)
-      *output_path = append_extension(input_path, ".msz\0");
-   else if (type == DECOMPRESS)
-      *output_path = strip_or_append_extension(input_path);
-
    output_fd = open_output_file(*output_path);
-
-   if (output_fd < 0)
-      MSZ_ERROR("Error in opening output file descriptor. (%s)\n", strerror(errno));
-
    fds[1] = output_fd;
+
+   /* Fail here rather than letting the caller run, fail, and remove a file it
+    * never opened (e.g. one another process is writing). */
+   if (output_fd < 0) {
+      MSZ_ERROR("Failed to open output file: %s\n",
+                *output_path ? *output_path : "(null)");
+      return -1;
+   }
 
    return type;
 }
@@ -1437,19 +1491,7 @@ int tar_finish(int fd) {
    return tar_write_zeros(fd, TAR_BLOCK_SIZE * 2);
 }
 
-int open_output_file_rw(char* path) {
-   int fd = -1;
-   if (path) {
-#ifdef _WIN32
-      fd = _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, 0666);
-#else
-      fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-#endif
-      if (fd < 0)
-         MSZ_WARN("Error opening output archive (rw). (%s)\n", strerror(errno));
-   }
-   return fd;
-}
+int open_output_file_rw(char* path) { return open_locked_output(path, 0); }
 
 int fd_is_seekable(int fd) {
    if (fd < 0) return 0;

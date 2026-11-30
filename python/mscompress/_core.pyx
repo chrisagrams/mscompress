@@ -2211,7 +2211,12 @@ cdef class BaseFile:
             path_str = os.path.abspath(path_str)
             path = path_str.encode('utf-8')
         cdef int output_fd = _open_output_file(path)
-        return output_fd 
+        if output_fd < 0:
+            raise OSError(
+                f"Failed to open output file '{path.decode('utf-8')}' "
+                "(it may be in use by another process)"
+            )
+        return output_fd
 
     def get_mz_binary(self, size_t index):
         raise NotImplementedError("This method should be overridden in subclasses")
