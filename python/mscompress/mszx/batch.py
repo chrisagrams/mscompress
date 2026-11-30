@@ -419,7 +419,10 @@ class MSZXBatchFile:
 
         out.mkdir(parents=True, exist_ok=True)
         for entry, target in zip(self._manifest.spectra_files, targets):
-            self.get(entry.entry).decompress(str(target), overwrite=overwrite)
+            # Close the returned file so the output is not left mapped
+            # (Windows refuses to truncate a mapped file on a later overwrite).
+            with self.get(entry.entry).decompress(str(target), overwrite=overwrite):
+                pass
         return targets
 
     # -- lifecycle ---------------------------------------------------------

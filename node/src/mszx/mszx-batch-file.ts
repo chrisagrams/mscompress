@@ -252,7 +252,9 @@ export class MSZXBatchFile {
 
     fs.mkdirSync(outputDir, { recursive: true });
     this.manifest.spectra_files.forEach((entry, i) => {
-      this.get(entry.entry).decompress(targets[i], options);
+      // Close the returned handle: left open it keeps the output mapped, and
+      // Windows then refuses to truncate it on a later overwrite.
+      this.get(entry.entry).decompress(targets[i], options).close();
     });
     return targets;
   }
