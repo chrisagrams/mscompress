@@ -112,10 +112,24 @@ un-appended, so the run still aborts and removes the output.
 The output must be a seekable regular file. A pipe, FIFO, or stdout is a hard
 error — see [why](../format/mszx.md#why-v2-output-must-be-seekable).
 
+## Existing output files
+
+mscompress will not overwrite an existing output file. Compressing,
+decompressing, extracting, or batch-compressing onto a path that already
+exists fails with `Output file '...' already exists. Use -f/--force to
+overwrite.` and leaves the file untouched. Pass `-f` / `--force` to replace it.
+Devices and pipes (`/dev/null`, `/dev/stdout`, a FIFO) are not affected.
+
+Even with `--force`, an output that another mscompress process is still
+writing is refused rather than truncated, so two runs targeting the same path
+cannot interleave into a corrupt file. The Python and Node.js APIs take the
+same choice as `overwrite=True` / `{ overwrite: true }`.
+
 ## Generic options
 
 | Flag | Long | Description |
 |------|------|-------------|
+| `-f` | `--force` | Overwrite output files that already exist |
 | `-v` | `--verbose` | Verbose logging |
 | `-h` | `--help` | Help and exit |
 | `-V` | `--version` | Version and exit |

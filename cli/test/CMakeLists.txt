@@ -93,6 +93,15 @@ add_test(NAME BatchRejectTest
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_test_batch_reject.cmake
 )
 
+# Existing outputs are refused unless -f/--force is given (#303).
+add_test(NAME ForceOverwriteTest
+    COMMAND ${CMAKE_COMMAND}
+    -DEXECUTABLE=$<TARGET_FILE:mscompress>
+    -DTEST_MZML=${TEST_DATA_DIR}/test.mzML
+    -DTEMP_DIR=${CMAKE_CURRENT_BINARY_DIR}/tmp_force
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_test_force.cmake
+)
+
 # Per-spectrum index: golden table, --no-index (and querying it errors), and
 # decompression skipping the index member.
 add_test(NAME BatchIndexTest

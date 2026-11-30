@@ -46,6 +46,7 @@ def from_parquet(
     ret_time_unit: str = "minute",
     score_column: Optional[str] = None,
     description: Optional[str] = None,
+    overwrite: bool = False,
 ) -> Path:
     """Convert a parquet into `.msz`, `.mszx`, or an annotations `.tsv`.
 
@@ -69,6 +70,8 @@ def from_parquet(
             empty. An explicit name absent from the schema raises.
         description: Human-readable description embedded in the archive
             manifest. Applies to `mszx` only.
+        overwrite: Replace `output_path` if it already exists. Otherwise an
+            existing file raises FileExistsError.
 
     Returns:
         The written `output_path`.
@@ -91,6 +94,7 @@ def from_parquet(
             parquet_path, output_path,
             use_zlib_binary=use_zlib_binary,
             ret_time_unit=ret_time_unit,
+            overwrite=overwrite,
         )
         # Close the handle so the caller just gets a Path back, matching the
         # mszx/tsv branches. Callers who want an open file: read(output_path).
@@ -103,11 +107,13 @@ def from_parquet(
             use_zlib_binary=use_zlib_binary,
             ret_time_unit=ret_time_unit,
             description=description,
+            overwrite=overwrite,
         )
     if output_type == "tsv":
         return _parquet_to_annotations_tsv(
             parquet_path, output_path,
             score_column=score_column,
+            overwrite=overwrite,
         )
     raise ValueError(
         f"output_type must be 'msz', 'mszx', or 'tsv'; got {output_type!r}"

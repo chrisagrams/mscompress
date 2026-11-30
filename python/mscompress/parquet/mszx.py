@@ -19,6 +19,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from mscompress._core import _check_output_absent
 from mscompress.annotations import PSMTable, SearchMetadata, psm_frame
 from mscompress.mszx import MSZXBuilder
 
@@ -162,6 +163,7 @@ def parquet_to_annotations_tsv(
     output_path: Union[str, PathLike],
     *,
     score_column: Optional[str] = None,
+    overwrite: bool = False,
 ) -> Path:
     """Extract per-row metadata from a parquet into a Percolator-style TSV.
 
@@ -173,12 +175,15 @@ def parquet_to_annotations_tsv(
             `score`, or `Score` if present, otherwise leaves the score cells
             empty. If you pass an explicit name and it is not in the schema,
             this raises.
+        overwrite: Replace `output_path` if it already exists. Otherwise an
+            existing file raises FileExistsError.
 
     Returns:
         The written TSV path.
     """
     parquet_path = Path(os.fspath(parquet_path))
     output_path = Path(os.fspath(output_path))
+    _check_output_absent(output_path, overwrite)
     _write_annotations_tsv(parquet_path, output_path, score_column=score_column)
     return output_path
 
@@ -191,6 +196,7 @@ def parquet_to_mszx(
     use_zlib_binary: bool = False,
     ret_time_unit: str = "minute",
     description: Optional[str] = None,
+    overwrite: bool = False,
 ) -> Path:
     """Bundle a parquet file into a complete `.mszx` archive.
 
@@ -210,12 +216,15 @@ def parquet_to_mszx(
             mzML before base64 encoding.
         ret_time_unit: `"minute"` (default) or `"second"`.
         description: Optional human-readable description.
+        overwrite: Replace `output_path` if it already exists. Otherwise an
+            existing file raises FileExistsError.
 
     Returns:
         The written archive path.
     """
     parquet_path = Path(os.fspath(parquet_path))
     output_path = Path(os.fspath(output_path))
+    _check_output_absent(output_path, overwrite)
 
     # Peek at the schema: long-format input (.mzparquet) has no PSM columns,
     # so the archive is built without an annotations bundle.
@@ -246,7 +255,7 @@ def parquet_to_mszx(
                 )
             if description:
                 builder.set_description(description)
-            return builder.save(output_path)
+            return builder.save(output_path, overwrite=overwrite)
         finally:
             # Release mmap before TemporaryDirectory cleans up tmp_msz (Windows).
             msz.__exit__(None, None, None)

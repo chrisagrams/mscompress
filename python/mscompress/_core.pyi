@@ -136,9 +136,9 @@ class BaseFile:
     
     def describe(self) -> Dict[str, Any]: ...
     
-    def compress(self, output: Union[str, PathLike]) -> MSZFile: ...
+    def compress(self, output: Union[str, PathLike], overwrite: bool = False) -> MSZFile: ...
 
-    def decompress(self, output: Union[str, PathLike]) -> MZMLFile: ...
+    def decompress(self, output: Union[str, PathLike], overwrite: bool = False) -> MZMLFile: ...
 
     def compress_stream(self, chunk_size: int = ...) -> Iterator[bytes]:
         """Compress this file and yield the MSZ output as byte chunks.
@@ -187,7 +187,8 @@ class BaseFile:
             output: Union[str, PathLike],
             indicies: Optional[list[int]] = None,
             scan_numbers: Optional[list[int]] = None,
-            ms_level: Optional[int] = None
+            ms_level: Optional[int] = None,
+            overwrite: bool = False,
     ) -> Union[MZMLFile, MSZFile]:
         """
         Extract specific spectra from a file to a new mzML or MSZ file.
@@ -242,7 +243,7 @@ class MZMLFile(BaseFile):
 
     def __init__(self, path: bytes) -> None: ...
 
-    def compress(self, output: Union[str, PathLike]) -> MSZFile:
+    def compress(self, output: Union[str, PathLike], overwrite: bool = False) -> MSZFile:
         """
         Compress an mzML file to MSZ format.
 
@@ -262,7 +263,7 @@ class MZMLFile(BaseFile):
         """
         ...
 
-    def extract(self, output: str | PathLike, indicies: list[int] | None = ..., scan_numbers: list[int] | None = ..., ms_level: int | None = ...) -> Union[MZMLFile, MSZFile]: ...
+    def extract(self, output: str | PathLike, indicies: list[int] | None = ..., scan_numbers: list[int] | None = ..., ms_level: int | None = ..., overwrite: bool = ...) -> Union[MZMLFile, MSZFile]: ...
     """
     Extract specific spectra from an mzML file to a new mzML or MSZ file.
 
@@ -328,7 +329,7 @@ class MSZFile(BaseFile):
 
     def __init__(self, path: bytes) -> None: ...
 
-    def decompress(self, output: Union[str, PathLike]) -> MZMLFile:
+    def decompress(self, output: Union[str, PathLike], overwrite: bool = False) -> MZMLFile:
         """
         Decompress an MSZ file to mzML format.
 
@@ -348,7 +349,7 @@ class MSZFile(BaseFile):
         """
         ...
 
-    def extract(self, output: str | PathLike, indicies: list[int] | None = ..., scan_numbers: list[int] | None = ..., ms_level: int | None = ...) -> Union[MZMLFile, MSZFile]: ...
+    def extract(self, output: str | PathLike, indicies: list[int] | None = ..., scan_numbers: list[int] | None = ..., ms_level: int | None = ..., overwrite: bool = ...) -> Union[MZMLFile, MSZFile]: ...
     """
     Extract specific spectra from an MSZ file to a new mzML or MSZ file.
     Parameters:
@@ -467,7 +468,7 @@ class MSZXFile(MSZFile):
         """Description including the archive metadata."""
         ...
 
-    def decompress(self, output: Union[str, PathLike]) -> MZMLFile:
+    def decompress(self, output: Union[str, PathLike], overwrite: bool = False) -> MZMLFile:
         """Decompress the embedded MSZ to mzML.
 
         If `output` is an existing directory or has no file extension, the
@@ -477,7 +478,7 @@ class MSZXFile(MSZFile):
         """
         ...
 
-    def extract(self, output: str | PathLike, indicies: list[int] | None = ..., scan_numbers: list[int] | None = ..., ms_level: int | None = ...) -> "MSZXFile":
+    def extract(self, output: str | PathLike, indicies: list[int] | None = ..., scan_numbers: list[int] | None = ..., ms_level: int | None = ..., overwrite: bool = ...) -> "MSZXFile":
         """Extract a subset of spectra and annotations to a new MSZX archive.
 
         Args:
@@ -633,7 +634,11 @@ class MSZXBatchWriter:
     """
 
     def __init__(
-        self, path: Union[str, bytes, PathLike], index: bool = True, **kwargs: Any
+        self,
+        path: Union[str, bytes, PathLike],
+        index: bool = True,
+        overwrite: bool = False,
+        **kwargs: Any,
     ) -> None:
         """Open an archive for writing.
 
@@ -641,6 +646,8 @@ class MSZXBatchWriter:
             path: Output .mszx path. Must be a seekable regular file.
             index: Write the per-spectrum index (index.mszxi) that
                 `MSZXBatchFile.query()` reads. On by default.
+            overwrite: Replace `path` if it already exists. Otherwise an
+                existing `path` raises FileExistsError.
             **kwargs: Compression settings forwarded to RuntimeArguments
                 (threads, blocksize, mz_lossy, int_lossy, mz_scale_factor,
                 int_scale_factor, target_xml_format, target_mz_format,

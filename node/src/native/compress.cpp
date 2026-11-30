@@ -22,7 +22,7 @@ Napi::Value CompressMzml(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
 
     if (info.Length() < 3 || !info[0].IsObject() || !info[1].IsString() || !info[2].IsObject()) {
-        Napi::TypeError::New(env, "compressMzml: (FileHandle, outputPath, ArgsObject) expected").ThrowAsJavaScriptException();
+        Napi::TypeError::New(env, "compressMzml: (FileHandle, outputPath, ArgsObject, overwrite?) expected").ThrowAsJavaScriptException();
         return env.Null();
     }
 
@@ -42,10 +42,12 @@ Napi::Value CompressMzml(const Napi::CallbackInfo& info) {
         return env.Null();
     }
 
-    int output_fd = open_output_file(const_cast<char*>(outputPath.c_str()));
+    bool overwrite = info.Length() > 3 && info[3].ToBoolean().Value();
+    int output_fd = open_output_file(const_cast<char*>(outputPath.c_str()), overwrite ? 1 : 0);
     if (output_fd < 0) {
+        int err = errno;
         delete args;
-        Napi::Error::New(env, "compressMzml: failed to open output file: " + outputPath).ThrowAsJavaScriptException();
+        ThrowOutputOpenError(env, "compressMzml", outputPath, err);
         return env.Null();
     }
 

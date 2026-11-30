@@ -144,12 +144,14 @@ class MSZXBuilder:
             extra=self._extra,
         )
 
-    def save(self, output_path: Union[str, Path]) -> Path:
+    def save(self, output_path: Union[str, Path], overwrite: bool = False) -> Path:
         """
         Save the MSZX archive to disk.
 
         Args:
             output_path: Output file path (should end with .mszx).
+            overwrite: Replace `output_path` if it already exists. Otherwise
+                an existing file raises FileExistsError.
 
         Returns:
             Path to the created archive.
@@ -160,7 +162,7 @@ class MSZXBuilder:
 
         manifest = self._build_manifest()
 
-        with tarfile.open(output, "w") as tar:
+        with tarfile.open(output, "w" if overwrite else "x") as tar:
             manifest_bytes = manifest.to_json().encode("utf-8")
             manifest_info = tarfile.TarInfo(name="manifest.json")
             manifest_info.size = len(manifest_bytes)
@@ -181,6 +183,7 @@ def create_mszx(
     output_path: Union[str, Path],
     psms: Optional[List[Union[str, Path, PSMTable]]] = None,
     description: Optional[str] = None,
+    overwrite: bool = False,
 ) -> Path:
     """
     Create an MSZX archive from an MSZ file.
@@ -193,6 +196,7 @@ def create_mszx(
         psms: Search results to store: PSMTables, or pepXML / Percolator /
             mzTab files.
         description: Optional description for the archive.
+        overwrite: Replace `output_path` if it already exists.
 
     Returns:
         Path to the created archive.
@@ -213,4 +217,4 @@ def create_mszx(
         builder.set_description(description)
     for table in psms or []:
         builder.add_psms(table)
-    return builder.save(output_path)
+    return builder.save(output_path, overwrite=overwrite)

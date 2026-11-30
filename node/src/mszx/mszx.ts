@@ -4,6 +4,7 @@
 
 import { MSZFile } from "@/files/msz-file.js";
 import { MSZXBuilder } from "@/mszx/mszx-builder.js";
+import type { OutputOptions } from "@/types/types.js";
 
 /**
  * Create an MSZX archive from an MSZ file.
@@ -12,7 +13,7 @@ import { MSZXBuilder } from "@/mszx/mszx-builder.js";
  *
  * @param msz - MSZFile object
  * @param outputPath - Output path for the .mszx file
- * @param options - Creation options
+ * @param options - Creation options (`overwrite: true` replaces an existing archive)
  * @returns Promise resolving to the path of the created archive
  *
  * @example
@@ -29,7 +30,7 @@ import { MSZXBuilder } from "@/mszx/mszx-builder.js";
 export async function createMSZX(
   msz: MSZFile,
   outputPath: string,
-  options?: {
+  options?: OutputOptions & {
     annotations?: string[];
     description?: string;
     joinKey?: string;
@@ -58,5 +59,5 @@ export async function createMSZX(
     }
   }
 
-  return builder.save(outputPath);
+  return builder.save(outputPath, { overwrite: options?.overwrite });
 }

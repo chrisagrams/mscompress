@@ -7,7 +7,8 @@ import { BaseFile } from "@/files/base-file.js";
 import { DataFormat } from "@/types/data-format.js";
 import { Division } from "@/types/division.js";
 import { createFile, registerFileFactory } from "@/files/file-registry.js";
-import type { ExtractOptions } from "@/types/types.js";
+import type { ExtractOptions, OutputOptions } from "@/types/types.js";
+import { assertOutputAbsent } from "@/core/output.js";
 
 /**
  * Handler for compressed MSZ files.
@@ -111,11 +112,18 @@ export class MSZFile extends BaseFile {
    * Decompress MSZ to mzML format.
    *
    * @param output - Output mzML file path
+   * @param options - `overwrite: true` replaces an existing output
    * @returns MZMLFile instance for the decompressed file
+   * @throws Error with `code: "EEXIST"` if `output` exists and `overwrite` is not set
    */
-  decompress(output: string): BaseFile {
+  decompress(output: string, options?: OutputOptions): BaseFile {
     const outputPath = path.resolve(output);
-    native.decompressMsz(this._handle, outputPath, this._arguments.toNative());
+    native.decompressMsz(
+      this._handle,
+      outputPath,
+      this._arguments.toNative(),
+      options?.overwrite ?? false
+    );
     return createFile("mzml", outputPath);
   }
 
@@ -130,6 +138,7 @@ export class MSZFile extends BaseFile {
   extract(output: string, options?: ExtractOptions): BaseFile {
     const outputPath = path.resolve(output);
     const ext = path.extname(outputPath).toLowerCase();
+    assertOutputAbsent(outputPath, options?.overwrite);
 
     if (ext === ".msz") {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mscompress-"));
@@ -141,7 +150,7 @@ export class MSZFile extends BaseFile {
         // intermediate mzML is produced.
         const tmpMzmlFile = MSZFile.prototype.extract.call(this, tmpMzml, options);
         try {
-          return tmpMzmlFile.compress(outputPath);
+          return tmpMzmlFile.compress(outputPath, { overwrite: options?.overwrite });
         } finally {
           tmpMzmlFile.close();
         }
