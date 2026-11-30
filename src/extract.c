@@ -622,8 +622,9 @@ char* extract_spectrum_last_xml(char* input_map, ZSTD_DCtx* dctx,
       decmp_xml = xml_blk_len->cache;
    lru_touch_block(lru, xml_blk_len);
 
-   *out_len = (xml_end_position - xml_start_position) -
-              (xml_end_position - spectrum_end) + 1;  //+1 For newline
+   // Up to and including "</spectrum>", nothing after it: the next byte may
+   // be the next spectrum's "<" when the source has no whitespace between.
+   *out_len = spectrum_end - xml_start_position;
    res = malloc(*out_len);
    memcpy(res, decmp_xml + xml_buff_offset, *out_len);
 
@@ -1376,6 +1377,7 @@ void extract_msz(char* input_map, size_t input_filesize, long* indicies,
           msz_footer->mz_fmt, msz_footer->inten_fmt, divisions, indicies[i],
           &spectra_len, NULL);
       write_to_file(output_fd, spectrum, spectra_len);
+      write_to_file(output_fd, "\n", 1);
       free(spectrum);
    }
 
