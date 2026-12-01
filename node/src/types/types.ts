@@ -5,8 +5,17 @@ export const EXTRACT = 3;
 export const EXTRACT_MSZ = 4;
 export const EXTERNAL = 5;
 
+/** Options for operations that write an output file */
+export interface OutputOptions {
+  /**
+   * Replace the output if it already exists. Defaults to `false`, in which
+   * case an existing output throws an error with `code: "EEXIST"`.
+   */
+  overwrite?: boolean;
+}
+
 /** Options for spectrum extraction */
-export interface ExtractOptions {
+export interface ExtractOptions extends OutputOptions {
   indices?: number[];
   scanNumbers?: number[];
   msLevel?: number;

@@ -7,7 +7,7 @@
 #   3. Fail-fast (no --continue-on-error): the same input set must abort and
 #      leave no archive behind.
 #   4. Legacy two-positional form must not be inferred as batch just because the
-#      output file already exists (re-run / overwrite).
+#      output file already exists (re-run / overwrite with -f).
 #   5. Same for --extract, whose output is itself an .mzML: re-running onto an
 #      existing output must stay single-file (it used to segfault).
 #   6. --extract with a batch-style input (a directory) must be rejected with
@@ -20,6 +20,8 @@
 #      still defaults to <dirbase>.mszx.
 #
 # Expected variables: EXECUTABLE, TEST_MZML, TEMP_DIR
+
+include("${CMAKE_CURRENT_LIST_DIR}/mzml_body.cmake")
 
 if(NOT EXISTS "${EXECUTABLE}")
     message(FATAL_ERROR "Executable not found: ${EXECUTABLE}")
@@ -69,8 +71,8 @@ foreach(NAME sample.mzML sample__2.mzML)
     if(NOT EXISTS "${TEMP_DIR}/out_coll/${NAME}")
         message(FATAL_ERROR "expanded file missing: ${NAME}")
     endif()
-    file(MD5 "${TEMP_DIR}/out_coll/${NAME}" GOT)
-    file(MD5 "${TEST_MZML}" WANT)
+    mzml_body_md5("${TEMP_DIR}/out_coll/${NAME}" GOT)
+    mzml_body_md5("${TEST_MZML}" WANT)
     if(NOT GOT STREQUAL WANT)
         message(FATAL_ERROR "${NAME} differs from the original mzML")
     endif()
@@ -131,7 +133,7 @@ if(NOT LR1 EQUAL 0)
 endif()
 foreach(PASS 1 2)
     execute_process(
-        COMMAND "${EXECUTABLE}" "${LEG_MSZ}" "${LEG_MZML}"
+        COMMAND "${EXECUTABLE}" -f "${LEG_MSZ}" "${LEG_MZML}"
         RESULT_VARIABLE LR2 OUTPUT_VARIABLE LO2 ERROR_VARIABLE LE2)
     if(NOT LR2 EQUAL 0)
         message(STATUS "out: ${LO2}\nerr: ${LE2}")
@@ -145,7 +147,7 @@ endforeach()
 set(EXT_MZML "${TEMP_DIR}/extract.mzML")
 foreach(PASS 1 2)
     execute_process(
-        COMMAND "${EXECUTABLE}" --extract --extract-indices "[0]"
+        COMMAND "${EXECUTABLE}" -f --extract --extract-indices "[0]"
                 "${TEST_MZML}" "${EXT_MZML}"
         RESULT_VARIABLE ER OUTPUT_VARIABLE EO ERROR_VARIABLE EE)
     if(NOT ER EQUAL 0)
@@ -211,7 +213,7 @@ endforeach()
 
 # --- 8: re-running onto the existing .mszx must not ingest it ---
 execute_process(
-    COMMAND "${EXECUTABLE}" --batch "${TEMP_DIR}/tree/runA" "${POS}"
+    COMMAND "${EXECUTABLE}" -f --batch "${TEMP_DIR}/tree/runA" "${POS}"
     WORKING_DIRECTORY "${TEMP_DIR}/cwd"
     RESULT_VARIABLE RR OUTPUT_VARIABLE RO ERROR_VARIABLE RE)
 if(NOT RR EQUAL 0)

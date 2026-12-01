@@ -53,6 +53,8 @@ void init_args(Arguments* args) {
 
    args->json_output = 0;
 
+   args->force = 0;
+
    // Batch mode defaults.
    args->batch = 0;
    args->recursive = 0;

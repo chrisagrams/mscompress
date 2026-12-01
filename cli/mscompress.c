@@ -27,6 +27,9 @@ static void print_usage(FILE* stream, int exit_code) {
    fprintf(stream, "Options:\n");
    fprintf(stream, "  -v, --verbose                 Run in verbose mode.\n");
    fprintf(stream,
+           "  -f, --force                   Overwrite output files that "
+           "already exist.\n");
+   fprintf(stream,
            "  -t, --threads num             Set amount of threads to use. "
            "(default: auto)\n");
    fprintf(stream,
@@ -162,6 +165,8 @@ static int parse_arguments(int argc, char* argv[], Arguments* arguments) {
    for (i = 1; i < argc; i++) {
       if (strcmp(argv[i], "--json") == 0) {
          continue;  /* Already handled in pre-scan. */
+      } else if (strcmp(argv[i], "-f") == 0 || strcmp(argv[i], "--force") == 0) {
+         arguments->force = 1;
       } else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--verbose") == 0) {
          arguments->verbose = 1;
       } else if (strcmp(argv[i], "-t") == 0 ||
@@ -544,7 +549,8 @@ int main(int argc, char* argv[]) {
    } else {
       operation =
           prepare_fds(arguments.input_file, &arguments.output_file, NULL,
-                      &input_map, &input_filesize, local_fds);
+                      &input_map, &input_filesize, local_fds,
+                      arguments.force);
 
       // If error occurred during prepare_fds, exit.
       if (operation < 0) {
@@ -604,12 +610,21 @@ int main(int argc, char* argv[]) {
       case EXTRACT: {
          MSZ_INFO("\nExtracting ...\n");
 
-         arguments.threads = -1,  // force single threaded
-             preprocess_mzml(input_map, input_filesize,
-                             &(arguments.blocksize), &arguments, &df,
-                             &divisions);
-
-         extract_mzml(input_map, divisions, local_fds[1]);
+         df = pattern_detect(input_map);
+         division_t* whole =
+             df ? scan_mzml(input_map, df, input_filesize, MSLEVEL | SCANNUM)
+                : NULL;
+         if (whole == NULL) {
+            error_status = 1;
+            break;
+         }
+         if (extract_mzml_filtered(input_map, input_filesize, arguments.indices,
+                                   arguments.indices_length, arguments.scans,
+                                   arguments.scans_length,
+                                   (uint16_t)arguments.ms_level, whole,
+                                   local_fds[1]))
+            error_status = 1;
+         dealloc_division(whole);
          break;
       };
       case EXTRACT_MSZ: {

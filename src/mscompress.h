@@ -41,6 +41,8 @@
 
 #define REALLOC_FACTOR 1.1  // realloc factor for zlib buffer
 
+#define ENCODED_LENGTH_SLACK 20  // room past a binary for patch_encoded_length
+
 #define MAGIC_TAG 0x035F51B5
 #define MESSAGE "MS Compress Format 1.0 Gao Laboratory at UIC"
 
@@ -163,6 +165,10 @@ typedef struct {
    int shuffle_explicit;
 
    int json_output;
+
+   /* Overwrite existing output files (-f/--force). Off by default: writing to
+      an existing path fails instead of silently replacing it. */
+   int force;
 
    /* Batch mode (folder / glob / list -> one .mszx). See src/batch.c. */
    int batch;             // explicit --batch opt-in
@@ -449,14 +455,17 @@ footer_t* read_footer(void* input_map, long filesize);
 void print_footer_csv(footer_t* footer, int msz_major, int msz_minor);
 void print_footer_json(footer_t* footer, int msz_major, int msz_minor);
 int prepare_fds(char* input_path, char** output_path, char* debug_output,
-                char** input_map, long* input_filesize, int* fds);
+                char** input_map, long* input_filesize, int* fds,
+                int overwrite);
 int determine_filetype(void* input_map, size_t input_length);
 char* change_extension(char* input, char* extension);
 int open_input_file(char* input_path);
-int open_output_file(char* path);
+/* Opens path for writing. If the file already exists this fails (errno EEXIST)
+ * unless `overwrite` is non-zero. Fails if another process is writing it. */
+int open_output_file(char* path, int overwrite);
 /* Like open_output_file but WITHOUT O_APPEND, so lseek()+write() can overwrite
  * earlier bytes. Required by the USTAR writer's seek-back size/checksum patch. */
-int open_output_file_rw(char* path);
+int open_output_file_rw(char* path, int overwrite);
 /* Returns 1 if fd refers to a seekable regular file, 0 otherwise (pipe/FIFO). */
 int fd_is_seekable(int fd);
 
@@ -512,9 +521,10 @@ int list_mszx(char* input_path);
  */
 typedef struct batch_writer batch_writer_t;
 
-/* Open `out_path` for writing. Returns NULL if it cannot be opened or is not
- * seekable (a pipe/FIFO/stdout is a hard error — see the note above). */
-batch_writer_t* batch_writer_open(const char* out_path);
+/* Open `out_path` for writing. Returns NULL if it cannot be opened, already
+ * exists and `overwrite` is zero, or is not seekable (a pipe/FIFO/stdout is a
+ * hard error — see the note above). */
+batch_writer_t* batch_writer_open(const char* out_path, int overwrite);
 
 /* Compress one mmap'd mzML into the archive as a single tar entry.
  *
@@ -722,6 +732,15 @@ data_format_t* create_external_df();
 
 /* sys.c */
 
+#ifdef _WIN32
+typedef void* msz_thread_t; /* HANDLE */
+#else
+#include <pthread.h>
+typedef pthread_t msz_thread_t;
+#endif
+
+int msz_thread_start(msz_thread_t* t, void* (*fn)(void*), void* arg);
+int msz_thread_join(msz_thread_t t);
 int get_num_threads();
 void prepare_threads(Arguments* args);
 int get_thread_id();
@@ -788,17 +807,38 @@ void encode_base64(zlib_block_t* zblk, char* dest, size_t src_len,
 
 // char* encode_binary(char** src, int compression_method, size_t* out_len);
 
+/* mzml_index.c */
+
+typedef struct {
+   char* data;
+   size_t len, cap;
+} mzml_buf_t;
+
+typedef struct {
+   int fd;
+   uint64_t written;
+   int failed;        /* keep the stored index */
+   mzml_buf_t spec;   /* <offset> entries */
+   mzml_buf_t chrom;
+   uint64_t n_spec, n_chrom;
+} mzml_writer_t;
+
+void mzml_writer_init(mzml_writer_t* w, int fd);
+void mzml_writer_write(mzml_writer_t* w, const char* buf, size_t len,
+                       const size_t* spec, size_t n_spec);
+void mzml_writer_write_footer(mzml_writer_t* w, const char* buf, size_t len);
+void mzml_writer_free(mzml_writer_t* w);
+
 /* extract.c */
-void extract_mzml(char* input_map, divisions_t* divisions, int output_fd);
 void extract_msz(char* input_map, size_t input_filesize, long* indicies,
                  long indicies_length, uint32_t* scans, long scans_length,
                  uint16_t ms_level, int output_fd);
 
-void extract_mzml_filtered(char* input_map, size_t input_filesize,
-                           long* indicies, long indicies_length,
-                           uint32_t* scans, long scans_length,
-                           uint16_t ms_level, division_t* division,
-                           int output_fd);
+int extract_mzml_filtered(char* input_map, size_t input_filesize,
+                          long* indicies, long indicies_length,
+                          uint32_t* scans, long scans_length,
+                          uint16_t ms_level, division_t* division,
+                          int output_fd);
 
 char* extract_spectrum_mz(char* input_map, ZSTD_DCtx* dctx, data_format_t* df,
                           block_len_queue_t* mz_binary_block_lens,
@@ -893,6 +933,11 @@ typedef struct {
    char* ret;
    size_t ret_len;
 
+   /* mzML index: offset in ret of spectrum k's tag, and of the footer. */
+   size_t* spec;
+   size_t n_spec;
+   size_t footer_off;
+
 } decompress_args_t;
 
 ZSTD_DCtx* alloc_dctx();
@@ -953,6 +998,8 @@ int get_algo_type(const char* arg);
 int grow_buff(char** buff, size_t* cap, size_t need);
 int encode_into_buff(Algo target_fun, algo_args* a_args, char** src,
                      char** buff, size_t* cap, size_t off);
+int64_t patch_encoded_length(char* buf, size_t seg_start, size_t seg_end,
+                             size_t tail_end, size_t new_len);
 
 /* queue.c */
 cmp_blk_queue_t* alloc_cmp_buff();

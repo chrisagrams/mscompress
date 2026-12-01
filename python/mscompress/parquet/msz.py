@@ -12,7 +12,7 @@ from os import PathLike
 from pathlib import Path
 from typing import Union
 
-from mscompress._core import MSZFile, MZMLFile
+from mscompress._core import MSZFile, MZMLFile, _check_output_absent
 
 from mscompress.parquet.mzml import _synthesize_mzml
 
@@ -23,6 +23,7 @@ def parquet_to_msz(
     *,
     use_zlib_binary: bool = False,
     ret_time_unit: str = "minute",
+    overwrite: bool = False,
 ) -> MSZFile:
     """Convert a peptide-level parquet file into a `.msz` file.
 
@@ -39,12 +40,15 @@ def parquet_to_msz(
             encoding (`MS:1000574`). Default False (`MS:1000576`).
         ret_time_unit: Unit of the parquet `ret_time` column. `"minute"`
             (default) maps to UO:0000031; `"second"` to UO:0000010.
+        overwrite: Replace `output_path` if it already exists. Otherwise an
+            existing file raises FileExistsError.
 
     Returns:
         An open MSZFile for the written output.
     """
     parquet_path = Path(os.fspath(parquet_path))
     output_path = Path(os.fspath(output_path))
+    _check_output_absent(output_path, overwrite)
 
     with tempfile.TemporaryDirectory(prefix="mscompress-parquet-") as td:
         tmp_mzml = Path(td) / "synthesized.mzML"
@@ -55,4 +59,4 @@ def parquet_to_msz(
             use_zlib_binary=use_zlib_binary,
         )
         with MZMLFile(str(tmp_mzml).encode("utf-8")) as mzml:
-            return mzml.compress(str(output_path))
+            return mzml.compress(str(output_path), overwrite=overwrite)

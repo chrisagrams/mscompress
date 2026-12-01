@@ -78,7 +78,7 @@ export interface NativeBatchWriter {
 }
 
 export interface NativeBatchWriterConstructor {
-  new (outputPath: string): NativeBatchWriter;
+  new (outputPath: string, overwrite?: boolean): NativeBatchWriter;
 }
 
 export interface NativeBindings {
@@ -88,7 +88,7 @@ export interface NativeBindings {
   // File operations
   getFilesize(path: string): number;
   getNumThreads(): number;
-  openOutputFile(path: string): number;
+  openOutputFile(path: string, overwrite?: boolean): number;
   closeOutputFile(fd: number): void;
   getVersion(): string;
 
@@ -121,7 +121,12 @@ export interface NativeBindings {
   getXmlMsz(handle: NativeFileHandle, index: number): string;
 
   // Compression / decompression
-  compressMzml(handle: NativeFileHandle, outputPath: string, args: RuntimeArgumentsNative): boolean;
+  compressMzml(
+    handle: NativeFileHandle,
+    outputPath: string,
+    args: RuntimeArgumentsNative,
+    overwrite?: boolean
+  ): boolean;
   /**
    * Open a compress-stream session: launches compression on a background thread
    * writing to an OS pipe kept entirely inside the addon, and returns an opaque
@@ -143,7 +148,8 @@ export interface NativeBindings {
   decompressMsz(
     handle: NativeFileHandle,
     outputPath: string,
-    args: RuntimeArgumentsNative
+    args: RuntimeArgumentsNative,
+    overwrite?: boolean
   ): boolean;
 
   // Extraction

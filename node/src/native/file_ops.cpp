@@ -41,7 +41,8 @@ Napi::Number OpenOutputFile(const Napi::CallbackInfo& info) {
     }
 
     std::string path = info[0].As<Napi::String>().Utf8Value();
-    int fd = open_output_file(const_cast<char*>(path.c_str()));
+    bool overwrite = info.Length() > 1 && info[1].ToBoolean().Value();
+    int fd = open_output_file(const_cast<char*>(path.c_str()), overwrite ? 1 : 0);
     return Napi::Number::New(env, fd);
 }
 

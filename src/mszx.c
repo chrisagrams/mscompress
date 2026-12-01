@@ -122,8 +122,8 @@ int mszx_list_entries(int fd, mszx_entry_t** out, size_t* out_count) {
 /* Stream-copy `length` bytes from fd@offset to a newly-created output file.
  * Used for annotation entries that are NOT zstd-compressed. */
 static int copy_entry_raw(int in_fd, int64_t offset, size_t length,
-                          const char* out_path) {
-   int out_fd = open_output_file((char*)out_path);
+                          const char* out_path, int overwrite) {
+   int out_fd = open_output_file((char*)out_path, overwrite);
    if (out_fd < 0) return -1;
 
 #ifdef _WIN32
@@ -152,7 +152,7 @@ static int copy_entry_raw(int in_fd, int64_t offset, size_t length,
  * shot, write to out_path. Annotations are small (KB to low-MB), so
  * one-shot decompress is fine. */
 static int copy_entry_zstd(int in_fd, int64_t offset, size_t length,
-                           const char* out_path) {
+                           const char* out_path, int overwrite) {
    if (length == 0) return -1;
 
    char* compressed = malloc(length);
@@ -186,7 +186,7 @@ static int copy_entry_zstd(int in_fd, int64_t offset, size_t length,
    free(compressed);
    if (ZSTD_isError(result)) { free(decompressed); return -1; }
 
-   int out_fd = open_output_file((char*)out_path);
+   int out_fd = open_output_file((char*)out_path, overwrite);
    if (out_fd < 0) { free(decompressed); return -1; }
 
    size_t wrote = write_to_file(out_fd, decompressed, result);
@@ -293,7 +293,7 @@ static int decompress_msz_entry(int fd, mszx_entry_t* msz, const char* out_path,
       MSZ_WARN("decompress_mszx: failed to mmap entry '%s'\n", msz->name);
       return -1;
    }
-   int out_fd = open_output_file((char*)out_path);
+   int out_fd = open_output_file((char*)out_path, arguments->force);
    if (out_fd < 0) {
       MSZ_WARN("decompress_mszx: could not open output '%s'\n", out_path);
       remove_mapping(base, map_length);
@@ -460,9 +460,11 @@ int decompress_mszx(char* input_path, char* output_dir, Arguments* arguments) {
 
       int copy_rc = is_zst
                         ? copy_entry_zstd(fd, entries[i].offset,
-                                          entries[i].size, out_path)
+                                          entries[i].size, out_path,
+                                          arguments->force)
                         : copy_entry_raw(fd, entries[i].offset,
-                                         entries[i].size, out_path);
+                                         entries[i].size, out_path,
+                                         arguments->force);
       if (copy_rc != 0) {
          MSZ_WARN("decompress_mszx: failed to extract '%s'\n", entry_name);
          free(out_path);

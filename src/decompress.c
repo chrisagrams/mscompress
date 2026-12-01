@@ -224,6 +224,15 @@ decompress_args_t* alloc_decompress_args(
    r->ret = NULL;
    r->ret_len = 0;
 
+   r->n_spec = (size_t)division->spectra->total_spec;
+   r->footer_off = 0;
+   r->spec = malloc((r->n_spec + 1) * sizeof(size_t));
+   if (r->spec == NULL) {
+      MSZ_ERROR("alloc_decompress_args: malloc() error.\n");
+      free(r);
+      return NULL;
+   }
+
    return r;
 }
 
@@ -235,6 +244,7 @@ void dealloc_decompress_args(decompress_args_t* args) {
    if (args) {
       if (args->ret)
          free(args->ret);
+      free(args->spec);
       if (args->xml_blk)
          dealloc_block_len(args->xml_blk);
       if (args->mz_binary_blk)
@@ -265,18 +275,22 @@ int get_lowest(int i_0, int i_1, int i_2) {
    return ret;
 }
 
-#ifdef _WIN32
 /**
- * @brief Windows thread routine for decompression. Calls the `decompress_routine` function with the provided arguments.
- * @param lpParam A pointer to the `decompress_args_t` struct containing the arguments for decompression
- * @return 0 on success.
+ * @brief Finishes a binary that was just encoded at `*buff + *buff_off`: fixes
+ *        the `encodedLength` in the XML segment before it (see
+ *        `patch_encoded_length`) and advances `*buff_off` past the binary,
+ *        including any shift from a change in the value's digit count.
+ * @return 0 on success, 1 if the buffer could not be grown.
  */
-DWORD WINAPI decompress_routine_win(LPVOID lpParam) {
-   decompress_args_t* args = (decompress_args_t*)lpParam;
-   decompress_routine(args);
+static int finish_binary(char** buff, size_t* cap, int64_t seg_start,
+                         int64_t seg_end, int64_t* buff_off, size_t bin_len) {
+   size_t tail_end = (size_t)*buff_off + bin_len;
+   if (grow_buff(buff, cap, tail_end + ENCODED_LENGTH_SLACK)) return 1;
+   int64_t delta = patch_encoded_length(*buff, (size_t)seg_start,
+                                        (size_t)seg_end, tail_end, bin_len);
+   *buff_off = (int64_t)tail_end + delta;
    return 0;
 }
-#endif
 
 /**
  * @brief Thread routine for decompression. Calls the `decmp_block` function to decompress the data blocks and writes the decompressed data to the output buffer.
@@ -352,6 +366,9 @@ void* decompress_routine(void* args) {
 
    int64_t buff_off = 0, xml_off = 0, mz_off = 0, inten_off = 0;
    int64_t xml_i = 0, mz_i = 0, inten_i = 0;
+   /* Output range of the XML segment written just before the current binary;
+    * its <binaryDataArray> tag's encodedLength is patched after encoding. */
+   int64_t seg_start = 0, seg_end = 0;
 
    int block = 0;
    int enc_ret;
@@ -420,6 +437,7 @@ void* decompress_routine(void* args) {
             curr_len =
                 curr_dp->end_positions[xml_i] - curr_dp->start_positions[xml_i];
             if (curr_len == 0) {
+               seg_start = seg_end = buff_off;
                xml_i++;
                block++;
                break;
@@ -434,6 +452,15 @@ void* decompress_routine(void* args) {
             }
             db_args->ret = buff;
             memcpy(buff + buff_off, decmp_xml + xml_off, curr_len);
+            seg_start = buff_off;
+            seg_end = buff_off + curr_len;
+            /* Segment 2k holds spectrum k's tag; segment 2n starts the footer. */
+            if (xml_i / 2 < division->spectra->total_spec)
+               db_args->spec[xml_i / 2] =
+                   buff_off + (division->spectra->start_positions[xml_i / 2] -
+                               curr_dp->start_positions[xml_i]);
+            else if (xml_i == 2 * (int64_t)division->spectra->total_spec)
+               db_args->footer_off = buff_off;
             xml_off += curr_len;
             buff_off += curr_len;
             xml_i++;
@@ -479,7 +506,17 @@ void* decompress_routine(void* args) {
                return NULL;
             }
 
-            buff_off += *a_args->dest_len;
+            if (finish_binary(&buff, &buff_cap, seg_start, seg_end,
+                              &buff_off, *a_args->dest_len)) {
+               db_args->ret = buff;
+               MSZ_ERROR("decompress_routine: Failed to grow output buffer.\n");
+               dealloc_z_stream(a_args->z);
+               dealloc_z_stream_inflate(a_args->z_inflate);
+               free(a_args);
+               return NULL;
+            }
+            db_args->ret = buff;
+
             mz_i++;
             block++;
             break;
@@ -492,6 +529,7 @@ void* decompress_routine(void* args) {
             curr_len =
                 curr_dp->end_positions[xml_i] - curr_dp->start_positions[xml_i];
             if (curr_len == 0) {
+               seg_start = seg_end = buff_off;
                xml_i++;
                block++;
                break;
@@ -506,6 +544,8 @@ void* decompress_routine(void* args) {
             }
             db_args->ret = buff;
             memcpy(buff + buff_off, decmp_xml + xml_off, curr_len);
+            seg_start = buff_off;
+            seg_end = buff_off + curr_len;
             xml_off += curr_len;
             buff_off += curr_len;
             xml_i++;
@@ -550,8 +590,17 @@ void* decompress_routine(void* args) {
                free(a_args);
                return NULL;
             }
-            
-            buff_off += *a_args->dest_len;
+
+            if (finish_binary(&buff, &buff_cap, seg_start, seg_end,
+                              &buff_off, *a_args->dest_len)) {
+               db_args->ret = buff;
+               MSZ_ERROR("decompress_routine: Failed to grow output buffer.\n");
+               dealloc_z_stream(a_args->z);
+               dealloc_z_stream_inflate(a_args->z_inflate);
+               free(a_args);
+               return NULL;
+            }
+            db_args->ret = buff;
             inten_i++;
             block = 0;
             break;
@@ -574,6 +623,17 @@ void* decompress_routine(void* args) {
    return NULL;
 }
 
+
+static void write_division(mzml_writer_t* out, decompress_args_t* a,
+                           int last) {
+   if (!last) {
+      mzml_writer_write(out, a->ret, a->ret_len, a->spec, a->n_spec);
+   } else {
+      size_t f = a->footer_off;
+      mzml_writer_write(out, a->ret, f, a->spec, a->n_spec);
+      mzml_writer_write_footer(out, a->ret + f, a->ret_len - f);
+   }
+}
 
 /**
  * @brief Decompresses an .msz file and writes the decompressed data to the provided file descriptor. Uses multiple threads to decompress the data in parallel.
@@ -622,12 +682,7 @@ int decompress_msz(char* input_map, size_t input_filesize,
    decompress_args_t** args =
        malloc(sizeof(decompress_args_t*) * divisions->n_divisions);
 
-#ifdef _WIN32
-   HANDLE* ptid = (HANDLE*)malloc(sizeof(HANDLE) * divisions->n_divisions);
-#else
-   pthread_t* ptid =
-       (pthread_t*)malloc(sizeof(pthread_t) * divisions->n_divisions);
-#endif
+   msz_thread_t* workers = malloc(sizeof(msz_thread_t) * divisions->n_divisions);
 
    block_len_t *xml_blk, *mz_binary_blk, *inten_binary_blk;
 
@@ -637,10 +692,10 @@ int decompress_msz(char* input_map, size_t input_filesize,
 
    int i;
 
-   int divisions_used = 0;
-   int divisions_left = divisions->n_divisions;
-
    double start, stop;
+
+   mzml_writer_t out;
+   mzml_writer_init(&out, fd);
 
    for (i = 0; i < divisions->n_divisions; i++) {
       xml_blk = pop_block_len(xml_block_lens);
@@ -661,61 +716,59 @@ int decompress_msz(char* input_map, size_t input_filesize,
          footer_inten_bin_off += inten_binary_blk->compressed_size;
    }
 
-   while (divisions_left > 0) {
-      if (divisions_left < threads)
-         threads = divisions_left;
+   /* Sliding window: keep `threads` divisions in flight, write in order. */
+   int n = divisions->n_divisions;
+   int window = threads;
+   if (window > n)
+      window = n;
+   if (window < 1)
+      window = 1;
+   int started = 0;
+   int rc = 0;
 
-      for (i = divisions_used; i < divisions_used + threads; i++) {
-#ifdef _WIN32
-         ptid[i] =
-             CreateThread(NULL, 0, decompress_routine_win, args[i], 0, NULL);
-         if (ptid[i] == NULL) {
-            perror("CreateThread");
-            return -1;
-         }
-#else
-         int ret =
-             pthread_create(&ptid[i], NULL, decompress_routine, (void*)args[i]);
-         if (ret != 0) {
-            perror("pthread_create");
-            return -1;
-         }
-#endif
+   for (; started < window; started++) {
+      if (msz_thread_start(&workers[started], decompress_routine, args[started])) {
+         MSZ_ERROR("decompress_msz: Failed to start a decompression thread.\n");
+         rc = -1;
+         break;
       }
-
-#ifdef _WIN32
-      WaitForMultipleObjects(threads, ptid + divisions_used, TRUE, INFINITE);
-#else
-      for (i = divisions_used; i < divisions_used + threads; i++) {
-         int ret = pthread_join(ptid[i], NULL);
-         if (ret != 0) {
-            perror("pthread_join");
-            return -1;
-         }
-      }
-#endif
-
-      for (i = divisions_used; i < divisions_used + threads; i++) {
-         if (args[i]->ret == NULL || args[i]->ret_len == -1) {
-            MSZ_ERROR("decompress_msz: Decompression failed for division %d.\n", i);
-            return -1;
-         }
-         start = get_time();
-         write_to_file(fd, args[i]->ret, args[i]->ret_len);
-         stop = get_time();
-
-         MSZ_INFO("\tWrote %ld bytes to disk (%1.2fmb/s)\n", args[i]->ret_len,
-               (float)args[i]->ret_len / (stop - start) / 1024 / 1024);
-
-         dealloc_decompress_args(args[i]);
-      }
-
-      divisions_left -= threads;
-      divisions_used += threads;
    }
 
+   /* On failure, stop starting divisions but still join the running ones. */
+   for (i = 0; i < started; i++) {
+      if (msz_thread_join(workers[i])) {
+         MSZ_ERROR("decompress_msz: Failed to join a decompression thread.\n");
+         rc = -1;
+      }
+      if (rc == 0 && started < n) {
+         if (msz_thread_start(&workers[started], decompress_routine, args[started])) {
+            MSZ_ERROR("decompress_msz: Failed to start a decompression thread.\n");
+            rc = -1;
+         } else {
+            started++;
+         }
+      }
+      if (rc == 0 && (args[i]->ret == NULL || args[i]->ret_len == -1)) {
+         MSZ_ERROR("decompress_msz: Decompression failed for division %d.\n", i);
+         rc = -1;
+      }
+      if (rc == 0) {
+         start = get_time();
+         write_division(&out, args[i], i == n - 1);
+         stop = get_time();
+         MSZ_INFO("\tWrote %ld bytes to disk (%1.2fmb/s)\n", args[i]->ret_len,
+               (float)args[i]->ret_len / (stop - start) / 1024 / 1024);
+      }
+      dealloc_decompress_args(args[i]);
+   }
+   for (i = started; i < n; i++)
+      dealloc_decompress_args(args[i]);
+
+   if (rc != 0)
+      mzml_writer_free(&out);
+
    free(args);
-   free(ptid);
+   free(workers);
 
    dealloc_block_len_queue(xml_block_lens);
    dealloc_block_len_queue(mz_binary_block_lens);
@@ -723,7 +776,7 @@ int decompress_msz(char* input_map, size_t input_filesize,
    dealloc_df(df);
    dealloc_read_divisions(divisions);
 
-   return 0;
+   return rc;
 }
 
 /**
