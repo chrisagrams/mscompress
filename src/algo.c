@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -341,4 +342,33 @@ int encode_into_buff(Algo target_fun, algo_args* a_args, char** src,
    }
    MSZ_ERROR("encode_into_buff: encoder output did not fit after growing buffer.\n");
    return 1;
+}
+
+/**
+ * @brief Sets the last encodedLength="..." in buf[seg_start, seg_end) (the XML
+ *        before a binary) to new_len, shifting buf[.., tail_end) if the digit
+ *        count changes. Needs ENCODED_LENGTH_SLACK bytes past tail_end.
+ * @return The shift in bytes (0 if unchanged or the attribute is not found).
+ */
+int64_t patch_encoded_length(char* buf, size_t seg_start, size_t seg_end,
+                             size_t tail_end, size_t new_len) {
+   static const char attr[] = "encodedLength=\"";
+   const size_t attr_len = sizeof(attr) - 1;
+
+   size_t v = seg_end;
+   while (v >= seg_start + attr_len &&
+          memcmp(buf + v - attr_len, attr, attr_len) != 0)
+      v--;
+   if (v < seg_start + attr_len) return 0;
+
+   size_t v_end = v;
+   while (v_end < seg_end && buf[v_end] >= '0' && buf[v_end] <= '9') v_end++;
+
+   char digits[24];
+   int n = snprintf(digits, sizeof(digits), "%llu", (unsigned long long)new_len);
+   int64_t delta = n - (int64_t)(v_end - v);
+   if (delta != 0)
+      memmove(buf + v_end + delta, buf + v_end, tail_end - v_end);
+   memcpy(buf + v, digits, n);
+   return delta;
 }

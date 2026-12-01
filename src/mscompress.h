@@ -41,6 +41,8 @@
 
 #define REALLOC_FACTOR 1.1  // realloc factor for zlib buffer
 
+#define ENCODED_LENGTH_SLACK 20  // room past a binary for patch_encoded_length
+
 #define MAGIC_TAG 0x035F51B5
 #define MESSAGE "MS Compress Format 1.0 Gao Laboratory at UIC"
 
@@ -987,6 +989,8 @@ int get_algo_type(const char* arg);
 int grow_buff(char** buff, size_t* cap, size_t need);
 int encode_into_buff(Algo target_fun, algo_args* a_args, char** src,
                      char** buff, size_t* cap, size_t off);
+int64_t patch_encoded_length(char* buf, size_t seg_start, size_t seg_end,
+                             size_t tail_end, size_t new_len);
 
 /* queue.c */
 cmp_blk_queue_t* alloc_cmp_buff();

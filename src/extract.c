@@ -1114,8 +1114,12 @@ char* extract_spectra(char* input_map, ZSTD_DCtx* dctx, data_format_t* df,
    char* spectrum_start_xml = extract_spectrum_start_xml(
        input_map, dctx, df, xml_block_lens, xml_pos, divisions, spectrum_start,
        spectrum_end, &start_xml_len, lru);
-   memcpy(res, spectrum_start_xml, start_xml_len);
+   /* XML before each binary; its encodedLength is fixed after the binary is
+    * copied in (the re-encoded length can differ from the source's). */
+   size_t seg_start = *out_len;
+   memcpy(res + *out_len, spectrum_start_xml, start_xml_len);
    *out_len += start_xml_len;
+   size_t seg_end = *out_len;
    free(spectrum_start_xml);
 
    size_t mz_len = 0;
@@ -1133,6 +1137,7 @@ char* extract_spectra(char* input_map, ZSTD_DCtx* dctx, data_format_t* df,
    }
    memcpy(res + *out_len, spectrum_mz, mz_len);
    *out_len += mz_len;
+   *out_len += patch_encoded_length(res, seg_start, seg_end, *out_len, mz_len);
    free(spectrum_mz);
 
    size_t inner_xml_len = 0;
@@ -1149,8 +1154,10 @@ char* extract_spectra(char* input_map, ZSTD_DCtx* dctx, data_format_t* df,
       return NULL;
    }
 
+   seg_start = *out_len;
    memcpy(res + *out_len, spectrum_inner_xml, inner_xml_len);
    *out_len += inner_xml_len;
+   seg_end = *out_len;
    free(spectrum_inner_xml);
 
    size_t inten_len = 0;
@@ -1169,6 +1176,8 @@ char* extract_spectra(char* input_map, ZSTD_DCtx* dctx, data_format_t* df,
 
    memcpy(res + *out_len, spectrum_inten, inten_len);
    *out_len += inten_len;
+   *out_len +=
+       patch_encoded_length(res, seg_start, seg_end, *out_len, inten_len);
    free(spectrum_inten);
 
    size_t last_xml_len = 0;

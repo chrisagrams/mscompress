@@ -289,6 +289,23 @@ DWORD WINAPI decompress_routine_win(LPVOID lpParam) {
 #endif
 
 /**
+ * @brief Finishes a binary that was just encoded at `*buff + *buff_off`: fixes
+ *        the `encodedLength` in the XML segment before it (see
+ *        `patch_encoded_length`) and advances `*buff_off` past the binary,
+ *        including any shift from a change in the value's digit count.
+ * @return 0 on success, 1 if the buffer could not be grown.
+ */
+static int finish_binary(char** buff, size_t* cap, int64_t seg_start,
+                         int64_t seg_end, int64_t* buff_off, size_t bin_len) {
+   size_t tail_end = (size_t)*buff_off + bin_len;
+   if (grow_buff(buff, cap, tail_end + ENCODED_LENGTH_SLACK)) return 1;
+   int64_t delta = patch_encoded_length(*buff, (size_t)seg_start,
+                                        (size_t)seg_end, tail_end, bin_len);
+   *buff_off = (int64_t)tail_end + delta;
+   return 0;
+}
+
+/**
  * @brief Thread routine for decompression. Calls the `decmp_block` function to decompress the data blocks and writes the decompressed data to the output buffer.
  * @param args A pointer to the `decompress_args_t` struct containing the arguments for decompression.
  * @return Always returns `NULL`. `args->ret` will contain the decompressed data and `args->ret_len` will contain the length of the decompressed data on success.
@@ -362,6 +379,9 @@ void* decompress_routine(void* args) {
 
    int64_t buff_off = 0, xml_off = 0, mz_off = 0, inten_off = 0;
    int64_t xml_i = 0, mz_i = 0, inten_i = 0;
+   /* Output range of the XML segment written just before the current binary;
+    * its <binaryDataArray> tag's encodedLength is patched after encoding. */
+   int64_t seg_start = 0, seg_end = 0;
 
    int block = 0;
    int enc_ret;
@@ -430,6 +450,7 @@ void* decompress_routine(void* args) {
             curr_len =
                 curr_dp->end_positions[xml_i] - curr_dp->start_positions[xml_i];
             if (curr_len == 0) {
+               seg_start = seg_end = buff_off;
                xml_i++;
                block++;
                break;
@@ -444,6 +465,8 @@ void* decompress_routine(void* args) {
             }
             db_args->ret = buff;
             memcpy(buff + buff_off, decmp_xml + xml_off, curr_len);
+            seg_start = buff_off;
+            seg_end = buff_off + curr_len;
             /* Segment 2k holds spectrum k's tag; segment 2n starts the footer. */
             if (xml_i / 2 < division->spectra->total_spec)
                db_args->spec[xml_i / 2] =
@@ -496,7 +519,17 @@ void* decompress_routine(void* args) {
                return NULL;
             }
 
-            buff_off += *a_args->dest_len;
+            if (finish_binary(&buff, &buff_cap, seg_start, seg_end,
+                              &buff_off, *a_args->dest_len)) {
+               db_args->ret = buff;
+               MSZ_ERROR("decompress_routine: Failed to grow output buffer.\n");
+               dealloc_z_stream(a_args->z);
+               dealloc_z_stream_inflate(a_args->z_inflate);
+               free(a_args);
+               return NULL;
+            }
+            db_args->ret = buff;
+
             mz_i++;
             block++;
             break;
@@ -509,6 +542,7 @@ void* decompress_routine(void* args) {
             curr_len =
                 curr_dp->end_positions[xml_i] - curr_dp->start_positions[xml_i];
             if (curr_len == 0) {
+               seg_start = seg_end = buff_off;
                xml_i++;
                block++;
                break;
@@ -523,6 +557,8 @@ void* decompress_routine(void* args) {
             }
             db_args->ret = buff;
             memcpy(buff + buff_off, decmp_xml + xml_off, curr_len);
+            seg_start = buff_off;
+            seg_end = buff_off + curr_len;
             xml_off += curr_len;
             buff_off += curr_len;
             xml_i++;
@@ -567,8 +603,17 @@ void* decompress_routine(void* args) {
                free(a_args);
                return NULL;
             }
-            
-            buff_off += *a_args->dest_len;
+
+            if (finish_binary(&buff, &buff_cap, seg_start, seg_end,
+                              &buff_off, *a_args->dest_len)) {
+               db_args->ret = buff;
+               MSZ_ERROR("decompress_routine: Failed to grow output buffer.\n");
+               dealloc_z_stream(a_args->z);
+               dealloc_z_stream_inflate(a_args->z_inflate);
+               free(a_args);
+               return NULL;
+            }
+            db_args->ret = buff;
             inten_i++;
             block = 0;
             break;
