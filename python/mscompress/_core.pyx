@@ -1,3 +1,4 @@
+import errno as _errno
 import os
 import shutil
 import numpy as np
@@ -13,6 +14,7 @@ from xml.etree.ElementTree import fromstring, Element, ParseError
 from libc.stdlib cimport malloc, free
 from libc.string cimport memcpy, const_char
 from libc.math cimport nan
+from libc.errno cimport errno as c_errno, EEXIST
 import math
 import re
 
@@ -34,6 +36,23 @@ def _install_mscompress_warning_formatter():
     warnings.formatwarning = _mscompress_formatwarning
 
 _install_mscompress_warning_formatter()
+
+
+def _output_exists_error(path):
+    """FileExistsError for an output path that exists when overwrite=False."""
+    path = os.fsdecode(path)
+    return FileExistsError(
+        _errno.EEXIST,
+        "Output file already exists (pass overwrite=True to replace it)",
+        path,
+    )
+
+
+def _check_output_absent(path, overwrite):
+    """Fail fast, before doing any work, if `path` is an existing regular file
+    and `overwrite` is False. The C open re-checks atomically (O_EXCL)."""
+    if not overwrite and os.path.isfile(os.fspath(path)):
+        raise _output_exists_error(path)
 
 
 class MSCompressError(RuntimeError):
@@ -712,11 +731,17 @@ cdef class MZMLFile(BaseFile):
             msg = err_buf.decode('utf-8').strip() if err_buf[0] != b'\0' else ""
             raise ValueError(msg or "Invalid argument configuration.")
 
-    def compress(self, output: Union[str, PathLike]) -> MSZFile:
+    def compress(self, output: Union[str, PathLike], overwrite: bool = False) -> MSZFile:
+        """Compress this mzML file to `output` (.msz).
+
+        Raises FileExistsError if `output` already exists, unless `overwrite`
+        is True.
+        """
         output = os.fspath(output)
+        _check_output_absent(output, overwrite)
         self._validate_scale_factors()
         self._prepare_divisions()
-        self.output_fd = self._prepare_output_fd(output)
+        self.output_fd = self._prepare_output_fd(output, overwrite)
         cdef int rv
         cdef char* mapping = <char*> self._mapping
         cdef size_t filesize = self.filesize
@@ -774,7 +799,8 @@ cdef class MZMLFile(BaseFile):
         output: Union[str, PathLike],
         indicies: Optional[list[int]] = None,
         scan_numbers: Optional[list[int]] = None,
-        ms_level: Optional[int] = None
+        ms_level: Optional[int] = None,
+        overwrite: bool = False,
     ) -> Union[MZMLFile, MSZFile]:
         """
         Extract spectra from an mzML file to mzML format with optional filtering.
@@ -784,8 +810,10 @@ cdef class MZMLFile(BaseFile):
             indicies: Optional list of spectrum indices to extract.
             scan_numbers: Optional list of scan numbers to extract.
             ms_level: Optional MS level to filter by (e.g., 1 for MS1, 2 for MS2).
+            overwrite: Replace `output` if it already exists.
         
         Raises:
+            FileExistsError: If `output` exists and `overwrite` is False.
             ValueError: If output file extension is not supported.
         """
         cdef long* c_indicies = NULL
@@ -798,16 +826,13 @@ cdef class MZMLFile(BaseFile):
 
         output = Path(output).resolve()
         output_ext = output.suffix.lower()
+        _check_output_absent(output, overwrite)
 
         if output_ext == '.msz':
             # Output as MSZ (compressed)
             # Create a unique temporary directory to avoid collisions in concurrent extractions
             temp_dir = tempfile.mkdtemp()
             temp_mzml_path = Path(temp_dir) / f"{output.stem}_temp.mzML"
-
-            # Delete output file if it already exists
-            if output.exists():
-                output.unlink()
 
             # Extract to temporary mzML file
             temp_mzml = None
@@ -816,7 +841,7 @@ cdef class MZMLFile(BaseFile):
 
                 # Compress the temporary mzML to MSZ
                 temp_mzml = MZMLFile(str(temp_mzml_path).encode('utf-8'))
-                return temp_mzml.compress(str(output))
+                return temp_mzml.compress(str(output), overwrite=overwrite)
             finally:
                 if temp_mzml is not None:
                     temp_mzml._cleanup()
@@ -839,7 +864,7 @@ cdef class MZMLFile(BaseFile):
                 c_ms_level = <uint16_t>ms_level
 
             # Prepare output file
-            self.output_fd = self._prepare_output_fd(str(output))
+            self.output_fd = self._prepare_output_fd(str(output), overwrite)
 
             _extract_mzml_filtered(
                 <char*>self._mapping,
@@ -1348,9 +1373,14 @@ cdef class MSZFile(BaseFile):
         # Call parent cleanup
         super(MSZFile, self)._cleanup()
     
-    def decompress(self, output: Union[str, PathLike]) -> MZMLFile:
+    def decompress(self, output: Union[str, PathLike], overwrite: bool = False) -> MZMLFile:
+        """Decompress this MSZ file to `output` (.mzML).
+
+        Raises FileExistsError if `output` already exists, unless `overwrite`
+        is True.
+        """
         output = os.fspath(output)
-        self.output_fd = self._prepare_output_fd(output)
+        self.output_fd = self._prepare_output_fd(output, overwrite)
         cdef int rv
         cdef char* mapping = <char*>self._mapping
         cdef size_t filesize = self.filesize
@@ -1399,7 +1429,8 @@ cdef class MSZFile(BaseFile):
         output: Union[str, PathLike],
         indicies: Optional[list[int]] = None,
         scan_numbers: Optional[list[int]] = None,
-        ms_level: Optional[int] = None
+        ms_level: Optional[int] = None,
+        overwrite: bool = False,
     ) -> Union[MZMLFile, MSZFile]:
         """
         Extract spectra from an MSZ file to mzML format with optional filtering.
@@ -1409,8 +1440,10 @@ cdef class MSZFile(BaseFile):
             indicies: Optional list of spectrum indices to extract.
             scan_numbers: Optional list of scan numbers to extract.
             ms_level: Optional MS level to filter by (e.g., 1 for MS1, 2 for MS2).
+            overwrite: Replace `output` if it already exists.
         
         Raises:
+            FileExistsError: If `output` exists and `overwrite` is False.
             ValueError: If output file extension is not supported.
             NotImplementedError: If MSZ output format is requested.
         """
@@ -1425,16 +1458,13 @@ cdef class MSZFile(BaseFile):
         # Determine if output will be mzML or MSZ based on file extension
         output = Path(output).resolve()  # Convert to absolute path
         output_ext = output.suffix.lower()
+        _check_output_absent(output, overwrite)
         
         if output_ext == '.msz':
             # Output as MSZ (compressed)
             # Create a unique temporary directory to avoid collisions in concurrent extractions
             temp_dir = tempfile.mkdtemp()
             temp_mzml_path = Path(temp_dir) / f"{output.stem}_temp.mzML"
-
-            # Delete output file if it already exists to avoid stale data
-            if output.exists():
-                output.unlink()
 
             # Extract to temporary mzML file. Use unbound MSZFile.extract
             # to avoid re-dispatching through a subclass override (e.g.,
@@ -1445,7 +1475,7 @@ cdef class MSZFile(BaseFile):
 
                 # Compress the temporary mzML to MSZ
                 temp_mzml = MZMLFile(str(temp_mzml_path).encode('utf-8'))
-                return temp_mzml.compress(str(output))
+                return temp_mzml.compress(str(output), overwrite=overwrite)
             finally:
                 # Clean up MZMLFile's memory mapping before deleting the temp directory
                 if temp_mzml is not None:
@@ -1469,7 +1499,7 @@ cdef class MSZFile(BaseFile):
                 c_ms_level = <uint16_t>ms_level
             
             # Prepare output file
-            self.output_fd = self._prepare_output_fd(str(output))
+            self.output_fd = self._prepare_output_fd(str(output), overwrite)
             
             # Call the C extraction function
             _extract_msz(
@@ -1879,7 +1909,7 @@ cdef class MSZXFile(MSZFile):
         }
         return desc
 
-    def decompress(self, output):
+    def decompress(self, output, overwrite: bool = False):
         """
         Decompress the embedded MSZ to mzML.
 
@@ -1888,24 +1918,34 @@ cdef class MSZXFile(MSZFile):
         results are written alongside as mzTab (using the entry's name with
         any trailing `.zst` suffix stripped). Otherwise, `output` is
         treated as a single file path and only the mzML is written.
+
+        Raises FileExistsError if any output file already exists, unless
+        `overwrite` is True. Nothing is written in that case.
         """
         out_path = Path(os.fspath(output))
         is_dir_output = out_path.is_dir() or out_path.suffix == ""
 
         if not is_dir_output:
-            return MSZFile.decompress(self, output)
+            return MSZFile.decompress(self, output, overwrite)
 
-        out_path.mkdir(parents=True, exist_ok=True)
         mzml_path = out_path / f"{self._archive_path.stem}.mzML"
-        result = MSZFile.decompress(self, mzml_path)
-
+        psm_paths = []
         for filename, table in self._psm_tables.items():
             out_name = filename[:-4] if filename.endswith(".zst") else filename
-            MzTab().write(table, out_path / out_name)
+            psm_paths.append((out_path / out_name, table))
+        for path in [mzml_path] + [p for p, _ in psm_paths]:
+            _check_output_absent(path, overwrite)
+
+        out_path.mkdir(parents=True, exist_ok=True)
+        result = MSZFile.decompress(self, mzml_path, overwrite)
+
+        for path, table in psm_paths:
+            MzTab().write(table, path)
 
         return result
 
-    def extract(self, output, indicies=None, scan_numbers=None, ms_level=None):
+    def extract(self, output, indicies=None, scan_numbers=None, ms_level=None,
+                overwrite: bool = False):
         """
         Extract a subset of spectra and annotations to a new MSZX archive.
 
@@ -1914,6 +1954,8 @@ cdef class MSZXFile(MSZFile):
             indicies: List of spectrum indices to extract.
             scan_numbers: List of scan numbers to extract.
             ms_level: Filter by MS level.
+            overwrite: Replace `output` if it already exists. Otherwise an
+                existing `output` raises FileExistsError.
 
         Returns:
             New MSZXFile instance for the created archive.
@@ -1926,6 +1968,7 @@ cdef class MSZXFile(MSZFile):
         output_path = Path(output)
         if not output_path.suffix:
             output_path = output_path.with_suffix(".mszx")
+        _check_output_absent(output_path, overwrite)
 
         target_scans = set()
 
@@ -1988,7 +2031,7 @@ cdef class MSZXFile(MSZFile):
                     name = filename[:-4] if filename.endswith(".zst") else filename
                     builder.add_psms(table.filter_scans(target_scans), name=name)
 
-                builder.save(output_path)
+                builder.save(output_path, overwrite=overwrite)
             finally:
                 extracted_msz._cleanup()
 
@@ -2197,7 +2240,7 @@ cdef class BaseFile:
         return self._arguments
 
 
-    def _prepare_output_fd(self, path: Union[str, PathLike, bytes]) -> int:
+    def _prepare_output_fd(self, path: Union[str, PathLike, bytes], overwrite: bool = False) -> int:
         # Use os.fspath() to handle path-like objects (PEP 519)
         path = os.fspath(path)
         if isinstance(path, str):
@@ -2210,8 +2253,15 @@ cdef class BaseFile:
             path_str = os.path.expanduser(path_str)
             path_str = os.path.abspath(path_str)
             path = path_str.encode('utf-8')
-        cdef int output_fd = _open_output_file(path)
-        return output_fd 
+        cdef int output_fd = _open_output_file(path, 1 if overwrite else 0)
+        if output_fd < 0:
+            if c_errno == EEXIST:
+                raise _output_exists_error(path)
+            raise OSError(
+                f"Failed to open output file '{path.decode('utf-8')}' "
+                "(it may be in use by another process)"
+            )
+        return output_fd
 
     def get_mz_binary(self, size_t index):
         raise NotImplementedError("This method should be overridden in subclasses")
@@ -2711,6 +2761,8 @@ cdef class MSZXBatchWriter:
     path (Union[str, bytes, PathLike]): Output .mszx path.
     index (bool): Write the per-spectrum index (index.mszxi) that
         `MSZXBatchFile.query()` reads. On by default.
+    overwrite (bool): Replace `path` if it already exists. Off by default, in
+        which case an existing `path` raises FileExistsError.
     **kwargs: Compression settings forwarded to RuntimeArguments (threads,
         blocksize, mz_lossy, int_lossy, mz_scale_factor, int_scale_factor,
         target_xml_format, target_mz_format, target_inten_format,
@@ -2732,7 +2784,7 @@ cdef class MSZXBatchWriter:
         self._writer = NULL
         self._finished = False
 
-    def __init__(self, path, index=True, **kwargs):
+    def __init__(self, path, index=True, overwrite=False, **kwargs):
         self._path = os.fspath(path)
         if isinstance(self._path, str):
             path_bytes = self._path.encode("utf-8")
@@ -2746,8 +2798,10 @@ cdef class MSZXBatchWriter:
             setattr(self._arguments, key, value)
 
         self._entries = []
-        self._writer = _batch_writer_open(path_bytes)
+        self._writer = _batch_writer_open(path_bytes, 1 if overwrite else 0)
         if self._writer == NULL:
+            if c_errno == EEXIST:
+                raise _output_exists_error(path_bytes)
             raise OSError(
                 f"Could not open .mszx archive for writing: {os.fsdecode(path_bytes)} "
                 f"(the output must be a seekable regular file, not a pipe)"

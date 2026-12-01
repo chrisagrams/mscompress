@@ -1,3 +1,4 @@
+#include <cerrno>
 #include "types.h"
 #include <cstring>
 
@@ -55,11 +56,13 @@ Napi::Value ExtractMzmlFiltered(const Napi::CallbackInfo& info) {
         c_ms_level = static_cast<uint16_t>(options.Get("msLevel").As<Napi::Number>().Uint32Value());
     }
 
-    int output_fd = open_output_file(const_cast<char*>(outputPath.c_str()));
+    bool overwrite = getBoolOrDefault(options, "overwrite", false);
+    int output_fd = open_output_file(const_cast<char*>(outputPath.c_str()), overwrite ? 1 : 0);
     if (output_fd < 0) {
+        int err = errno;
         delete[] c_indices;
         delete[] c_scans;
-        Napi::Error::New(env, "extractMzmlFiltered: failed to open output: " + outputPath).ThrowAsJavaScriptException();
+        ThrowOutputOpenError(env, "extractMzmlFiltered", outputPath, err);
         return env.Null();
     }
 
@@ -132,11 +135,13 @@ Napi::Value ExtractMsz(const Napi::CallbackInfo& info) {
         c_ms_level = static_cast<uint16_t>(options.Get("msLevel").As<Napi::Number>().Uint32Value());
     }
 
-    int output_fd = open_output_file(const_cast<char*>(outputPath.c_str()));
+    bool overwrite = getBoolOrDefault(options, "overwrite", false);
+    int output_fd = open_output_file(const_cast<char*>(outputPath.c_str()), overwrite ? 1 : 0);
     if (output_fd < 0) {
+        int err = errno;
         delete[] c_indices;
         delete[] c_scans;
-        Napi::Error::New(env, "extractMsz: failed to open output: " + outputPath).ThrowAsJavaScriptException();
+        ThrowOutputOpenError(env, "extractMsz", outputPath, err);
         return env.Null();
     }
 

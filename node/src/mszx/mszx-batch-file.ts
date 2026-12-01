@@ -19,6 +19,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as tar from "tar";
 import { MSZFile } from "@/files/msz-file.js";
+import { assertOutputAbsent } from "@/core/output.js";
+import type { OutputOptions } from "@/types/types.js";
 import {
   MSZXBatchManifest,
   MSZXManifest,
@@ -228,24 +230,33 @@ export class MSZXBatchFile {
   /**
    * Expand every member to `<outputDir>/<entry stem>.mzML`.
    *
+   * @param options - `overwrite: true` replaces existing files. Otherwise, if
+   *                  any target exists, an error with `code: "EEXIST"` is
+   *                  thrown before anything is written.
    * @returns The written paths, in archive order.
    */
-  decompress(outputDir: string): string[] {
+  decompress(outputDir: string, options?: OutputOptions): string[] {
     if (this.closed) {
       throw new Error("Operation on a closed MSZXBatchFile");
     }
-    fs.mkdirSync(outputDir, { recursive: true });
 
-    const written: string[] = [];
-    for (const entry of this.manifest.spectra_files) {
+    const targets = this.manifest.spectra_files.map((entry) => {
       const stem = entry.entry.endsWith(".msz")
         ? entry.entry.slice(0, -4)
         : entry.entry;
-      const target = path.join(outputDir, `${stem}.mzML`);
-      this.get(entry.entry).decompress(target);
-      written.push(target);
+      return path.join(outputDir, `${stem}.mzML`);
+    });
+    for (const target of targets) {
+      assertOutputAbsent(target, options?.overwrite);
     }
-    return written;
+
+    fs.mkdirSync(outputDir, { recursive: true });
+    this.manifest.spectra_files.forEach((entry, i) => {
+      // Close the returned handle: left open it keeps the output mapped, and
+      // Windows then refuses to truncate it on a later overwrite.
+      this.get(entry.entry).decompress(targets[i], options).close();
+    });
+    return targets;
   }
 
   /** Close every opened member and release the archive. Idempotent. */

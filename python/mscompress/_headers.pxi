@@ -141,7 +141,7 @@ cdef extern from "../src/mscompress.h":
     int verbose
     int _get_num_threads "get_num_threads"()
     int _open_input_file "open_input_file"(char* input_path)
-    int _open_output_file "open_output_file"(char* path)
+    int _open_output_file "open_output_file"(char* path, int overwrite)
     int _close_file "close_file"(int fd)
     int _remove_mapping "remove_mapping"(void* addr, size_t length)
     int _flush "flush"(int fd) nogil
@@ -208,7 +208,7 @@ cdef extern from "../src/mscompress.h":
     # entry; holding the GIL across it would serialize callers needlessly.
     ctypedef struct batch_writer_t:
         pass
-    batch_writer_t* _batch_writer_open "batch_writer_open"(const char* out_path)
+    batch_writer_t* _batch_writer_open "batch_writer_open"(const char* out_path, int overwrite)
     int _batch_writer_add_mzml "batch_writer_add_mzml"(batch_writer_t* w, const char* entry_name, const char* src_name, void* mapping, size_t filesize, Arguments* args) nogil
     int _batch_writer_add_annotation "batch_writer_add_annotation"(batch_writer_t* w, int entry_index, const char* archive_name, const void* data, size_t length, const char* fmt, int compressed, int64_t num_records)
     int _batch_writer_set_join_key "batch_writer_set_join_key"(batch_writer_t* w, int entry_index, const char* join_key)
@@ -217,7 +217,7 @@ cdef extern from "../src/mscompress.h":
     int _batch_writer_set_index "batch_writer_set_index"(batch_writer_t* w, int enabled)
     int _batch_writer_finish "batch_writer_finish"(batch_writer_t* w)
     void _batch_writer_abort "batch_writer_abort"(batch_writer_t* w)
-    void _extract_mzml_filtered "extract_mzml_filtered"(char* input_map, size_t input_filesize, long* indicies, long indicies_length, uint32_t* scans, long scans_length, uint16_t ms_level, division_t* division, int output_fd) nogil
+    int _extract_mzml_filtered "extract_mzml_filtered"(char* input_map, size_t input_filesize, long* indicies, long indicies_length, uint32_t* scans, long scans_length, uint16_t ms_level, division_t* division, int output_fd) nogil
 
     int TARGET_MZ
     int TARGET_INT

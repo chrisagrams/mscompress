@@ -26,6 +26,12 @@ Napi::Object CreateFooterObject(const Napi::Env& env, footer_t* footer);
 // Napi -> C conversions
 Arguments* NapiObjectToArguments(const Napi::Env& env, const Napi::Object& obj);
 
+// Throw the JS error for a failed open_output_file()/batch_writer_open().
+// `err` is errno captured right after the failed call. EEXIST (output exists
+// and overwrite was not requested) gets `code: "EEXIST"` on the error.
+void ThrowOutputOpenError(const Napi::Env& env, const std::string& what,
+                          const std::string& path, int err);
+
 // Helper: get typed value from object with default
 uint32_t getUint32OrDefault(const Napi::Object& obj, const std::string& key, uint32_t defaultValue);
 int64_t getInt64OrDefault(const Napi::Object& obj, const std::string& key, int64_t defaultValue);

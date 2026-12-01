@@ -99,78 +99,6 @@ char* update_spectrum_list_count(char* header, size_t header_len,
 }
 
 /**
- * @brief Reconstructs and writes a complete mzML file from its divided streams.
- * @param input_map The memory-mapped input buffer containing the original data.
- * @param divisions The divisions containing XML, m/z, and intensity position mappings.
- * @param output_fd The file descriptor to write the reconstructed mzML output to.
- */
-void extract_mzml(char* input_map, divisions_t* divisions, int output_fd) {
-   for (int i = 0; i < divisions->n_divisions; i++) {
-      division_t* division = divisions->divisions[i];
-
-      long total_spec = division->mz->total_spec;
-
-      long j = 0;
-
-      char* buff = malloc(division->size);
-
-      long len = 0;
-
-      long out_len = 0;
-
-      int64_t xml_i = 0, mz_i = 0, inten_i = 0;
-
-      while (j <= total_spec) {
-         // XML
-         len = division->xml->end_positions[xml_i] -
-               division->xml->start_positions[xml_i];
-         memcpy(buff + out_len,
-                input_map + division->xml->start_positions[xml_i], len);
-         out_len += len;
-         xml_i++;
-
-         // mz
-         len = division->mz->end_positions[mz_i] -
-               division->mz->start_positions[mz_i];
-         memcpy(buff + out_len, input_map + division->mz->start_positions[mz_i],
-                len);
-         out_len += len;
-         mz_i++;
-
-         // XML
-         len = division->xml->end_positions[xml_i] -
-               division->xml->start_positions[xml_i];
-         memcpy(buff + out_len,
-                input_map + division->xml->start_positions[xml_i], len);
-         out_len += len;
-         xml_i++;
-
-         // inten
-         len = division->inten->end_positions[inten_i] -
-               division->inten->start_positions[inten_i];
-         memcpy(buff + out_len,
-                input_map + division->inten->start_positions[inten_i], len);
-         out_len += len;
-         inten_i++;
-
-         j++;
-      }
-
-      // end case
-      len = division->xml->end_positions[xml_i] -
-            division->xml->start_positions[xml_i];
-      memcpy(buff + out_len, input_map + division->xml->start_positions[xml_i],
-             len);
-      out_len += len;
-      xml_i++;
-
-      write_to_file(output_fd, buff, out_len);
-      free(buff);
-   }
-   return;
-}
-
-/**
  * @brief Determines which division contains a given spectrum index.
  * @param divisions The divisions structure to search.
  * @param index The global spectrum index to locate.
@@ -622,8 +550,7 @@ char* extract_spectrum_last_xml(char* input_map, ZSTD_DCtx* dctx,
       decmp_xml = xml_blk_len->cache;
    lru_touch_block(lru, xml_blk_len);
 
-   *out_len = (xml_end_position - xml_start_position) -
-              (xml_end_position - spectrum_end) + 1;  //+1 For newline
+   *out_len = spectrum_end - xml_start_position;
    res = malloc(*out_len);
    memcpy(res, decmp_xml + xml_buff_offset, *out_len);
 
@@ -1187,8 +1114,12 @@ char* extract_spectra(char* input_map, ZSTD_DCtx* dctx, data_format_t* df,
    char* spectrum_start_xml = extract_spectrum_start_xml(
        input_map, dctx, df, xml_block_lens, xml_pos, divisions, spectrum_start,
        spectrum_end, &start_xml_len, lru);
-   memcpy(res, spectrum_start_xml, start_xml_len);
+   /* XML before each binary; its encodedLength is fixed after the binary is
+    * copied in (the re-encoded length can differ from the source's). */
+   size_t seg_start = *out_len;
+   memcpy(res + *out_len, spectrum_start_xml, start_xml_len);
    *out_len += start_xml_len;
+   size_t seg_end = *out_len;
    free(spectrum_start_xml);
 
    size_t mz_len = 0;
@@ -1206,6 +1137,7 @@ char* extract_spectra(char* input_map, ZSTD_DCtx* dctx, data_format_t* df,
    }
    memcpy(res + *out_len, spectrum_mz, mz_len);
    *out_len += mz_len;
+   *out_len += patch_encoded_length(res, seg_start, seg_end, *out_len, mz_len);
    free(spectrum_mz);
 
    size_t inner_xml_len = 0;
@@ -1222,8 +1154,10 @@ char* extract_spectra(char* input_map, ZSTD_DCtx* dctx, data_format_t* df,
       return NULL;
    }
 
+   seg_start = *out_len;
    memcpy(res + *out_len, spectrum_inner_xml, inner_xml_len);
    *out_len += inner_xml_len;
+   seg_end = *out_len;
    free(spectrum_inner_xml);
 
    size_t inten_len = 0;
@@ -1242,6 +1176,8 @@ char* extract_spectra(char* input_map, ZSTD_DCtx* dctx, data_format_t* df,
 
    memcpy(res + *out_len, spectrum_inten, inten_len);
    *out_len += inten_len;
+   *out_len +=
+       patch_encoded_length(res, seg_start, seg_end, *out_len, inten_len);
    free(spectrum_inten);
 
    size_t last_xml_len = 0;
@@ -1353,16 +1289,21 @@ void extract_msz(char* input_map, size_t input_filesize, long* indicies,
    char* mzml_header =
        extract_mzml_header(decmp_xml, curr_division, &header_len);
 
+   // Each spectrum is written whole, so its tag is at offset 0.
+   mzml_writer_t out;
+   mzml_writer_init(&out, output_fd);
+   const size_t at_start = 0;
+
    // Update spectrumList count attribute to match extracted spectra count
    size_t updated_header_len = 0;
    char* updated_header = update_spectrum_list_count(
        mzml_header, header_len, indicies_length, &updated_header_len);
    if (updated_header) {
-      write_to_file(output_fd, updated_header, updated_header_len);
+      mzml_writer_write(&out, updated_header, updated_header_len, NULL, 0);
       free(updated_header);
    } else {
       // Fallback: write original header
-      write_to_file(output_fd, mzml_header, header_len);
+      mzml_writer_write(&out, mzml_header, header_len, NULL, 0);
    }
    free(mzml_header);
 
@@ -1375,7 +1316,8 @@ void extract_msz(char* input_map, size_t input_filesize, long* indicies,
           msz_footer->mz_binary_pos, msz_footer->inten_binary_pos,
           msz_footer->mz_fmt, msz_footer->inten_fmt, divisions, indicies[i],
           &spectra_len, NULL);
-      write_to_file(output_fd, spectrum, spectra_len);
+      mzml_writer_write(&out, spectrum, spectra_len, &at_start, 1);
+      mzml_writer_write(&out, "\n", 1, NULL, 0);
       free(spectrum);
    }
 
@@ -1390,6 +1332,7 @@ void extract_msz(char* input_map, size_t input_filesize, long* indicies,
                                      xml_blk_offset, xml_blk_len);
       if (decmp_xml == NULL) {
          MSZ_ERROR("extract_msz: Failed to decompress XML block for mzML footer.\n");
+         mzml_writer_free(&out);
          return;
       }
       xml_blk_len->cache = decmp_xml;
@@ -1398,7 +1341,7 @@ void extract_msz(char* input_map, size_t input_filesize, long* indicies,
    }
    char* mzml_footer = extract_mzml_footer(decmp_xml, divisions, &footer_len);
    // MSZ_INFO("%s\n", mzml_footer);
-   write_to_file(output_fd, mzml_footer, footer_len);
+   mzml_writer_write_footer(&out, mzml_footer, footer_len);
    free(mzml_footer);
 
    // Free indicies if allocated by ms_level or scan mapping
@@ -1425,14 +1368,15 @@ void extract_msz(char* input_map, size_t input_filesize, long* indicies,
  * @param ms_level MS level to filter by (0 means no MS level filtering).
  * @param division The division containing the mzML file's position data.
  * @param output_fd The file descriptor to write the filtered mzML output to.
+ * @return 0 on success, 1 if an index is out of range (nothing is written).
  * @note When `ms_level != 0` or `scans_length > 0`, this function allocates a new
  *       indicies array internally and frees it before returning.
  */
-void extract_mzml_filtered(char* input_map, size_t input_filesize,
-                           long* indicies, long indicies_length,
-                           uint32_t* scans, long scans_length,
-                           uint16_t ms_level, division_t* division,
-                           int output_fd) {
+int extract_mzml_filtered(char* input_map, size_t input_filesize,
+                          long* indicies, long indicies_length,
+                          uint32_t* scans, long scans_length,
+                          uint16_t ms_level, division_t* division,
+                          int output_fd) {
    if (ms_level != 0) {
       indicies = map_ms_level_to_index(ms_level, division, 0, &indicies_length);
    } else if (scans_length > 0) {
@@ -1440,17 +1384,33 @@ void extract_mzml_filtered(char* input_map, size_t input_filesize,
           map_scan_to_index(scans, scans_length, division, 0, &indicies_length);
    }
 
+   for (long i = 0; i < indicies_length; i++) {
+      if (indicies[i] < 0 || indicies[i] >= division->spectra->total_spec) {
+         MSZ_ERROR("extract_mzml_filtered: spectrum index %ld out of range "
+                   "(file has %d spectra).\n",
+                   indicies[i], division->spectra->total_spec);
+         if (ms_level != 0 || scans_length > 0)
+            free(indicies);
+         return 1;
+      }
+   }
+
+   // Each spectrum is written whole, so its tag is at offset 0.
+   mzml_writer_t out;
+   mzml_writer_init(&out, output_fd);
+   const size_t at_start = 0;
+
    // Write header with updated spectrumList count
    size_t header_len = division->spectra->start_positions[0];
    size_t updated_header_len = 0;
    char* updated_header = update_spectrum_list_count(
        input_map, header_len, indicies_length, &updated_header_len);
    if (updated_header) {
-      write_to_file(output_fd, updated_header, updated_header_len);
+      mzml_writer_write(&out, updated_header, updated_header_len, NULL, 0);
       free(updated_header);
    } else {
       // Fallback: write original header
-      write_to_file(output_fd, input_map, header_len);
+      mzml_writer_write(&out, input_map, header_len, NULL, 0);
    }
 
    // Write spectra
@@ -1459,19 +1419,20 @@ void extract_mzml_filtered(char* input_map, size_t input_filesize,
       size_t start = division->spectra->start_positions[idx];
       size_t end = division->spectra->end_positions[idx];
       size_t len = end - start;
-      write_to_file(output_fd, input_map + start, len);
-      write_to_file(output_fd, "\n", 1);
+      mzml_writer_write(&out, input_map + start, len, &at_start, 1);
+      mzml_writer_write(&out, "\n", 1, NULL, 0);
    }
 
    // Write footer
    size_t last_spec_end =
        division->spectra->end_positions[division->spectra->total_spec - 1];
    size_t footer_len = input_filesize - last_spec_end;
-   write_to_file(output_fd, input_map + last_spec_end, footer_len);
+   mzml_writer_write_footer(&out, input_map + last_spec_end, footer_len);
 
    // Cleanup allocated indices if necessary
    if (ms_level != 0 || scans_length > 0) {
       if (indicies)
          free(indicies);
    }
+   return 0;
 }

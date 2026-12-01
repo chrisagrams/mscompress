@@ -113,6 +113,50 @@ int get_thread_id() {
    return (int)tid;
 }
 
+#ifdef _WIN32
+typedef struct {
+   void* (*fn)(void*);
+   void* arg;
+} thread_start_t;
+
+static DWORD WINAPI thread_entry(LPVOID p) {
+   thread_start_t start = *(thread_start_t*)p;
+   free(p);
+   start.fn(start.arg);
+   return 0;
+}
+#endif
+
+/* Starts fn(arg) on a new thread. Returns non-zero on failure. */
+int msz_thread_start(msz_thread_t* t, void* (*fn)(void*), void* arg) {
+#ifdef _WIN32
+   thread_start_t* start = malloc(sizeof(*start));
+   if (start == NULL)
+      return 1;
+   start->fn = fn;
+   start->arg = arg;
+   *t = CreateThread(NULL, 0, thread_entry, start, 0, NULL);
+   if (*t == NULL) {
+      free(start);
+      return 1;
+   }
+   return 0;
+#else
+   return pthread_create(t, NULL, fn, arg) != 0;
+#endif
+}
+
+/* Waits for t and releases it. Returns non-zero on failure. */
+int msz_thread_join(msz_thread_t t) {
+#ifdef _WIN32
+   DWORD r = WaitForSingleObject(t, INFINITE);
+   CloseHandle(t);
+   return r != WAIT_OBJECT_0;
+#else
+   return pthread_join(t, NULL) != 0;
+#endif
+}
+
 /**
  * @brief Returns the current wall-clock time in seconds with microsecond precision.
  * @return The current time as a double (seconds since epoch).

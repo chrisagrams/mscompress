@@ -8,6 +8,8 @@ import * as os from "os";
 import * as tar from "tar";
 import native from "@/core/bindings.js";
 import { MSZFile } from "@/files/msz-file.js";
+import { assertOutputAbsent } from "@/core/output.js";
+import type { OutputOptions } from "@/types/types.js";
 import { MSZXManifest, AnnotationEntry } from "@/mszx/mszx-manifest.js";
 
 /**
@@ -156,13 +158,16 @@ export class MSZXBuilder {
    * Save the MSZX archive to disk.
    *
    * @param outputPath - Output file path (should end with .mszx)
+   * @param options - `overwrite: true` replaces an existing archive
    * @returns Promise resolving to the path of the created archive
+   * @throws Error with `code: "EEXIST"` if the archive exists and `overwrite` is not set
    */
-  async save(outputPath: string): Promise<string> {
+  async save(outputPath: string, options?: OutputOptions): Promise<string> {
     let output = outputPath;
     if (!path.extname(output)) {
       output = output + ".mszx";
     }
+    assertOutputAbsent(output, options?.overwrite);
 
     const manifest = this.buildManifest();
 
@@ -215,13 +220,15 @@ export class MSZXBuilder {
    * tar creation in sync mode.
    *
    * @param outputPath - Output file path (should end with .mszx).
+   * @param options - `overwrite: true` replaces an existing archive.
    * @returns Path of the created archive.
    */
-  saveSync(outputPath: string): string {
+  saveSync(outputPath: string, options?: OutputOptions): string {
     let output = outputPath;
     if (!path.extname(output)) {
       output = output + ".mszx";
     }
+    assertOutputAbsent(output, options?.overwrite);
 
     const manifest = this.buildManifest();
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mszx-build-"));

@@ -93,6 +93,15 @@ add_test(NAME BatchRejectTest
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_test_batch_reject.cmake
 )
 
+# Existing outputs are refused unless -f/--force is given (#303).
+add_test(NAME ForceOverwriteTest
+    COMMAND ${CMAKE_COMMAND}
+    -DEXECUTABLE=$<TARGET_FILE:mscompress>
+    -DTEST_MZML=${TEST_DATA_DIR}/test.mzML
+    -DTEMP_DIR=${CMAKE_CURRENT_BINARY_DIR}/tmp_force
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_test_force.cmake
+)
+
 # Per-spectrum index: golden table, --no-index (and querying it errors), and
 # decompression skipping the index member.
 add_test(NAME BatchIndexTest
@@ -225,6 +234,17 @@ add_test(NAME ExtractTest
     -DTEST_MSZ=${TEST_DATA_DIR}/test.msz
     -DTEMP_DIR=${CMAKE_CURRENT_BINARY_DIR}/tmp_extract
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_test_extract.cmake
+)
+
+# indexedmzML index rebuilt on decompression/extraction - GitHub issue #301.
+add_test(NAME IndexRebuildTest
+    COMMAND ${CMAKE_COMMAND}
+    -DEXECUTABLE=$<TARGET_FILE:mscompress>
+    -DTEST_MZML=${TEST_DATA_DIR}/test.mzML
+    -DTEST_ZLIB_MZML=${TEST_DATA_DIR}/test_zlib_indexed.mzML
+    -DTEST_NONINDEXED=${TEST_DATA_DIR}/nonindexed_test.mzML
+    -DTEMP_DIR=${CMAKE_CURRENT_BINARY_DIR}/tmp_mzml_index
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_test_mzml_index.cmake
 )
 
 # Verbose mode test
