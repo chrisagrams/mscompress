@@ -52,7 +52,7 @@
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
-    "lint-staged": "^17.6.2",
+    "lint-staged": "^17.6.3",
     "mscompress": "file:../node",
     "oxlint": "^1.95.0",
     "prettier": "^3.10.1",
