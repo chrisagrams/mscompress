@@ -119,7 +119,7 @@ typedef struct {
    void* arg;
 } thread_start_t;
 
-static DWORD WINAPI thread_trampoline(LPVOID p) {
+static DWORD WINAPI thread_entry(LPVOID p) {
    thread_start_t start = *(thread_start_t*)p;
    free(p);
    start.fn(start.arg);
@@ -135,7 +135,7 @@ int msz_thread_start(msz_thread_t* t, void* (*fn)(void*), void* arg) {
       return 1;
    start->fn = fn;
    start->arg = arg;
-   *t = CreateThread(NULL, 0, thread_trampoline, start, 0, NULL);
+   *t = CreateThread(NULL, 0, thread_entry, start, 0, NULL);
    if (*t == NULL) {
       free(start);
       return 1;
