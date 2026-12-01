@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.2.5](https://github.com/chrisagrams/mscompress/compare/v1.2.4...v1.2.5) (2026-12-01)
+
+
+### Bug Fixes
+
+* **core:** accept whitespace in mzML base64 binary data ([#344](https://github.com/chrisagrams/mscompress/issues/344)) ([141f547](https://github.com/chrisagrams/mscompress/commit/141f547888a6b10fd716aac435db6c6f3f786fa0))
+* **core:** correct encodedLength after re-encoding binaries ([#356](https://github.com/chrisagrams/mscompress/issues/356)) ([74f5946](https://github.com/chrisagrams/mscompress/commit/74f5946c482563c31e904dd4a23c0260e3eee82a))
+* **core:** rebuild the indexedmzML index on decompression ([#305](https://github.com/chrisagrams/mscompress/issues/305)) ([3b688c0](https://github.com/chrisagrams/mscompress/commit/3b688c08deb42386a62a3b2aa3f61846720fa234))
+* don't read past &lt;/spectrum&gt; when extracting a spectrum from MSZ ([#341](https://github.com/chrisagrams/mscompress/issues/341)) ([618a3b6](https://github.com/chrisagrams/mscompress/commit/618a3b6bb6a63ed4a9ea4cfa19f5a91536f8ff92))
+* refuse to overwrite existing output files unless -f/--force is given ([#343](https://github.com/chrisagrams/mscompress/issues/343)) ([d093ef2](https://github.com/chrisagrams/mscompress/commit/d093ef2fd107a2bd24df9783b724877fe7e6870a))
+
+
+### Performance Improvements
+
+* **core:** compress divisions in a sliding window ([#357](https://github.com/chrisagrams/mscompress/issues/357)) ([9df5602](https://github.com/chrisagrams/mscompress/commit/9df56027bd1b286cf3f296f6dddfe3aea8abea3e))
+* **core:** decompress divisions in a sliding window ([#355](https://github.com/chrisagrams/mscompress/issues/355)) ([a17c35b](https://github.com/chrisagrams/mscompress/commit/a17c35b1bee3bc460d8e27baea738f366c4e9415))
+
+
+### Dependencies
+
+* bump the electron-prod group in /electron with 2 updates ([#353](https://github.com/chrisagrams/mscompress/issues/353)) ([a981283](https://github.com/chrisagrams/mscompress/commit/a981283cff7af0be95427f67f3147ae31da9499d))
+* bump the electron-prod group in /electron with 3 updates ([#337](https://github.com/chrisagrams/mscompress/issues/337)) ([508c380](https://github.com/chrisagrams/mscompress/commit/508c38006109102339bd58e4f56d31196f97e9ff))
+* bump vendor/c-blosc2 from `6c65c5a` to `f272a2c` ([#347](https://github.com/chrisagrams/mscompress/issues/347)) ([b1545ce](https://github.com/chrisagrams/mscompress/commit/b1545ceb58da2010250368477d6bdfb214f18590))
+* bump vendor/lz4 from `dbfb6d9` to `00bf352` ([#345](https://github.com/chrisagrams/mscompress/issues/345)) ([7957446](https://github.com/chrisagrams/mscompress/commit/79574463455ebfb84c3f16e1d2733630587b1f3f))
+* bump vendor/zstd from `49cf517` to `e50cdb0` ([#346](https://github.com/chrisagrams/mscompress/issues/346)) ([90def48](https://github.com/chrisagrams/mscompress/commit/90def4850f09b9052ecd8eb0d6b76db2d15c032c))
+
 ## [1.2.4](https://github.com/chrisagrams/mscompress/compare/v1.2.3...v1.2.4) (2026-11-23)
 
 
