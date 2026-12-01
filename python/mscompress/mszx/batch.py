@@ -17,6 +17,7 @@ member is actually touched.
 
 from __future__ import annotations
 
+import errno
 import glob
 import json
 import os
@@ -343,7 +344,9 @@ class MSZXBatchFile:
 
     # -- raw member output -------------------------------------------------
 
-    def extract_msz(self, key: Union[int, str], dst: Union[str, Path]) -> Path:
+    def extract_msz(
+        self, key: Union[int, str], dst: Union[str, Path], overwrite: bool = False
+    ) -> Path:
         """Copy the raw ``.msz`` payload of member `key` to `dst`.
 
         The bytes are streamed out of the tar as stored — nothing is
@@ -355,6 +358,7 @@ class MSZXBatchFile:
             The path written.
 
         Raises:
+            FileExistsError: if the target file exists and `overwrite` is False.
             IndexError, KeyError: for an unknown member, as :meth:`get`.
             ValueError: if the manifest entry is missing from the archive or
                 is not a regular file.
@@ -381,28 +385,45 @@ class MSZXBatchFile:
             handle = tar.extractfile(member)
             if handle is None:
                 raise ValueError(f"Could not read spectra entry {entry.entry!r}")
-            with handle, target.open("wb") as out:
+            with handle, target.open("wb" if overwrite else "xb") as out:
                 shutil.copyfileobj(handle, out)
         return target
 
     # -- bulk output -------------------------------------------------------
 
-    def decompress(self, output_dir: Union[str, Path]) -> List[Path]:
+    def decompress(
+        self, output_dir: Union[str, Path], overwrite: bool = False
+    ) -> List[Path]:
         """Expand every member to ``<output_dir>/<entry stem>.mzML``.
+
+        Raises FileExistsError, before writing anything, if any target file
+        already exists and `overwrite` is False.
 
         Returns the written paths, in archive order.
         """
         self._check_open()
         out = Path(output_dir)
-        out.mkdir(parents=True, exist_ok=True)
 
-        written: List[Path] = []
+        targets: List[Path] = []
         for entry in self._manifest.spectra_files:
             stem = entry.entry[:-4] if entry.entry.endswith(".msz") else entry.entry
-            target = out / f"{stem}.mzML"
-            self.get(entry.entry).decompress(str(target))
-            written.append(target)
-        return written
+            targets.append(out / f"{stem}.mzML")
+        if not overwrite:
+            for target in targets:
+                if target.is_file():
+                    raise FileExistsError(
+                        errno.EEXIST,
+                        "Output file already exists (pass overwrite=True to replace it)",
+                        str(target),
+                    )
+
+        out.mkdir(parents=True, exist_ok=True)
+        for entry, target in zip(self._manifest.spectra_files, targets):
+            # Close the returned file so the output is not left mapped
+            # (Windows refuses to truncate a mapped file on a later overwrite).
+            with self.get(entry.entry).decompress(str(target), overwrite=overwrite):
+                pass
+        return targets
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -493,6 +514,7 @@ def compress_batch(
     extra: Optional[Dict[str, Any]] = None,
     on_progress: Optional[Any] = None,
     index: bool = True,
+    overwrite: bool = False,
     **compress_args: Any,
 ) -> Path:
     """Compress many mzML into one v2 .mszx archive.
@@ -507,6 +529,8 @@ def compress_batch(
             each entry is compressed.
         index: Write the per-spectrum index that :meth:`MSZXBatchFile.query`
             reads. On by default.
+        overwrite: Replace `output` if it already exists. Otherwise an
+            existing `output` raises FileExistsError.
         **compress_args: Forwarded to :class:`RuntimeArguments` (``threads``,
             ``blocksize``, ``mz_lossy``, ``int_lossy``, ...).
 
@@ -526,7 +550,9 @@ def compress_batch(
         raise ValueError("No input mzML files matched; nothing to do.")
 
     out_path = Path(output)
-    writer = MSZXBatchWriter(out_path, index=index, **compress_args)
+    writer = MSZXBatchWriter(
+        out_path, index=index, overwrite=overwrite, **compress_args
+    )
     try:
         if description is not None:
             writer.set_description(description)

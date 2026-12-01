@@ -1,6 +1,6 @@
 import native from "@/core/bindings.js";
 import type { NativeFileHandle } from "@/core/bindings.js";
-import type { ExtractOptions } from "@/types/types.js";
+import type { ExtractOptions, OutputOptions } from "@/types/types.js";
 import { DataFormat } from "@/types/data-format.js";
 import { Division } from "@/types/division.js";
 import { Spectra } from "@/spectrum/spectra.js";
@@ -102,10 +102,11 @@ export abstract class BaseFile {
    * Compress the file (implemented by MZMLFile).
    *
    * @param _output - Output file path
+   * @param _options - Output options (`overwrite`)
    * @returns Compressed file instance
    * @throws Error if not supported for this file type
    */
-  compress(_output: string): BaseFile {
+  compress(_output: string, _options?: OutputOptions): BaseFile {
     throw new Error("Cannot compress this file type.");
   }
 
@@ -113,10 +114,11 @@ export abstract class BaseFile {
    * Decompress the file (implemented by MSZFile).
    *
    * @param _output - Output file path
+   * @param _options - Output options (`overwrite`)
    * @returns Decompressed file instance
    * @throws Error if not supported for this file type
    */
-  decompress(_output: string): BaseFile {
+  decompress(_output: string, _options?: OutputOptions): BaseFile {
     throw new Error("Cannot decompress this file type.");
   }
 

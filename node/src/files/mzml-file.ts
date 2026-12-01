@@ -8,7 +8,8 @@ import { BaseFile } from "@/files/base-file.js";
 import { DataFormat } from "@/types/data-format.js";
 import { Division } from "@/types/division.js";
 import { createFile, registerFileFactory } from "@/files/file-registry.js";
-import type { CompressArgs, ExtractOptions } from "@/types/types.js";
+import type { CompressArgs, ExtractOptions, OutputOptions } from "@/types/types.js";
+import { assertOutputAbsent } from "@/core/output.js";
 
 /**
  * Handler for uncompressed mzML files.
@@ -97,17 +98,21 @@ export class MZMLFile extends BaseFile {
    * Compress mzML to MSZ format.
    *
    * @param output - Output MSZ file path
+   * @param options - `overwrite: true` replaces an existing output
    * @returns MSZFile instance for the compressed file
+   * @throws Error with `code: "EEXIST"` if `output` exists and `overwrite` is not set
    */
-  compress(output: string): BaseFile {
+  compress(output: string, options?: OutputOptions): BaseFile {
     const outputPath = path.resolve(output);
+    const overwrite = options?.overwrite ?? false;
+    assertOutputAbsent(outputPath, overwrite);
 
     // Prepare divisions for compression and capture any updated settings
     const divResult = native.prepareDivisions(this._handle, this._arguments.toNative());
     this._arguments.blocksize = divResult.blocksize;
 
     // Run compression
-    native.compressMzml(this._handle, outputPath, this._arguments.toNative());
+    native.compressMzml(this._handle, outputPath, this._arguments.toNative(), overwrite);
 
     return createFile("msz", outputPath);
   }
@@ -225,6 +230,7 @@ export class MZMLFile extends BaseFile {
   extract(output: string, options?: ExtractOptions): BaseFile {
     const outputPath = path.resolve(output);
     const ext = path.extname(outputPath).toLowerCase();
+    assertOutputAbsent(outputPath, options?.overwrite);
 
     if (ext === ".msz") {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mscompress-"));
@@ -233,7 +239,7 @@ export class MZMLFile extends BaseFile {
       try {
         const tmpFile = this.extract(tmpMzml, options);
         try {
-          return tmpFile.compress(outputPath);
+          return tmpFile.compress(outputPath, { overwrite: options?.overwrite });
         } finally {
           tmpFile.close();
         }

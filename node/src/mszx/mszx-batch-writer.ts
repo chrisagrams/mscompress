@@ -12,7 +12,7 @@ import * as path from "node:path";
 import native, { type NativeBatchWriter } from "@/core/bindings.js";
 import { MZMLFile } from "@/files/mzml-file.js";
 import { RuntimeArguments } from "@/types/runtime-arguments.js";
-import type { CompressArgs } from "@/types/types.js";
+import type { CompressArgs, OutputOptions } from "@/types/types.js";
 
 /** An mzML to add: a path, or an already-open MZMLFile. */
 export type BatchInput = string | MZMLFile;
@@ -60,14 +60,15 @@ export class MSZXBatchWriter {
   /**
    * @param outputPath - Destination .mszx. Must be a seekable regular file.
    * @param options - Compression settings; omitted fields keep their defaults.
+   *                  `overwrite: true` replaces an existing archive; otherwise
+   *                  an existing one throws an error with `code: "EEXIST"`.
    */
-  constructor(outputPath: string, options?: CompressArgs) {
+  constructor(outputPath: string, options?: CompressArgs & OutputOptions) {
     this.path = path.resolve(outputPath);
     this.args = new RuntimeArguments();
-    if (options) {
-      Object.assign(this.args, options);
-    }
-    this.writer = new native.BatchWriter(this.path);
+    const { overwrite, ...compressArgs } = options ?? {};
+    Object.assign(this.args, compressArgs);
+    this.writer = new native.BatchWriter(this.path, overwrite ?? false);
   }
 
   private ensureOpen(): NativeBatchWriter {
@@ -181,7 +182,7 @@ export class MSZXBatchWriter {
   }
 }
 
-export interface CompressBatchOptions extends CompressArgs {
+export interface CompressBatchOptions extends CompressArgs, OutputOptions {
   /** Descend into subdirectories for directory inputs. */
   recursive?: boolean;
   /** Archive-level free-text description. */

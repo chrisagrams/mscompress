@@ -1,4 +1,7 @@
 #include "types.h"
+
+#include <cerrno>
+#include <cstring>
 #include <cstring>
 
 namespace mscompress {
@@ -424,6 +427,23 @@ Napi::Value FileHandle::GetFiletypeValue(const Napi::CallbackInfo& info) {
 
 Napi::Value FileHandle::IsOpenValue(const Napi::CallbackInfo& info) {
     return Napi::Boolean::New(info.Env(), IsOpen());
+}
+
+
+void ThrowOutputOpenError(const Napi::Env& env, const std::string& what,
+                          const std::string& path, int err) {
+    if (err == EEXIST) {
+        Napi::Error e = Napi::Error::New(
+            env, what + ": output file already exists: " + path +
+                     " (pass overwrite: true to replace it)");
+        e.Set("code", Napi::String::New(env, "EEXIST"));
+        e.Set("path", Napi::String::New(env, path));
+        e.ThrowAsJavaScriptException();
+        return;
+    }
+    std::string reason = err ? std::string(" (") + std::strerror(err) + ")" : "";
+    Napi::Error::New(env, what + ": failed to open output file: " + path + reason)
+        .ThrowAsJavaScriptException();
 }
 
 } // namespace mscompress

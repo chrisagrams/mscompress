@@ -164,6 +164,10 @@ typedef struct {
 
    int json_output;
 
+   /* Overwrite existing output files (-f/--force). Off by default: writing to
+      an existing path fails instead of silently replacing it. */
+   int force;
+
    /* Batch mode (folder / glob / list -> one .mszx). See src/batch.c. */
    int batch;             // explicit --batch opt-in
    int recursive;         // -r/--recursive directory descent
@@ -449,14 +453,17 @@ footer_t* read_footer(void* input_map, long filesize);
 void print_footer_csv(footer_t* footer, int msz_major, int msz_minor);
 void print_footer_json(footer_t* footer, int msz_major, int msz_minor);
 int prepare_fds(char* input_path, char** output_path, char* debug_output,
-                char** input_map, long* input_filesize, int* fds);
+                char** input_map, long* input_filesize, int* fds,
+                int overwrite);
 int determine_filetype(void* input_map, size_t input_length);
 char* change_extension(char* input, char* extension);
 int open_input_file(char* input_path);
-int open_output_file(char* path);
+/* Opens path for writing. If the file already exists this fails (errno EEXIST)
+ * unless `overwrite` is non-zero. Fails if another process is writing it. */
+int open_output_file(char* path, int overwrite);
 /* Like open_output_file but WITHOUT O_APPEND, so lseek()+write() can overwrite
  * earlier bytes. Required by the USTAR writer's seek-back size/checksum patch. */
-int open_output_file_rw(char* path);
+int open_output_file_rw(char* path, int overwrite);
 /* Returns 1 if fd refers to a seekable regular file, 0 otherwise (pipe/FIFO). */
 int fd_is_seekable(int fd);
 
@@ -512,9 +519,10 @@ int list_mszx(char* input_path);
  */
 typedef struct batch_writer batch_writer_t;
 
-/* Open `out_path` for writing. Returns NULL if it cannot be opened or is not
- * seekable (a pipe/FIFO/stdout is a hard error — see the note above). */
-batch_writer_t* batch_writer_open(const char* out_path);
+/* Open `out_path` for writing. Returns NULL if it cannot be opened, already
+ * exists and `overwrite` is zero, or is not seekable (a pipe/FIFO/stdout is a
+ * hard error — see the note above). */
+batch_writer_t* batch_writer_open(const char* out_path, int overwrite);
 
 /* Compress one mmap'd mzML into the archive as a single tar entry.
  *

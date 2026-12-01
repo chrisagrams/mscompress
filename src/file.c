@@ -25,12 +25,14 @@
 #include <Windows.h>
 #include <fcntl.h>
 #include <io.h>
+#include <share.h>
 #define close _close
 #define read _read
 #define write _write
 #define lseek64 _lseeki64
 #define ssize_t int
 #else
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -821,30 +823,115 @@ char* strip_or_append_extension(char* input) {
 }
 
 /**
- * @brief Opens output file at path for writing.
- *        Sets correct flags when opening in Windows to avoid newline
- * translation.
+ * @brief Opens path for writing.
+ *
+ * Without `overwrite`, the file is created with O_EXCL, so an existing regular
+ * file is never replaced and the check is atomic (no stat-then-open race).
+ * Existing non-regular paths (/dev/stdout, /dev/null, FIFOs) are still opened. With
+ * `overwrite`, an existing file is opened without O_TRUNC, exclusively locked,
+ * and only then truncated, so it can never be truncated while another process
+ * is still writing it (#303). Either way the fd holds an exclusive lock (flock
+ * on POSIX, a deny-write share mode on Windows) until it is closed, and the
+ * open fails if another process holds it.
+ *
+ * On failure errno is EEXIST if the file exists and `overwrite` is zero, or
+ * EWOULDBLOCK/EACCES if another process is writing it.
  *
  * @param path Path of output file.
- * @return int File descriptor (integer) on success. Value < 0 on error.
+ * @param append Non-zero to open with O_APPEND.
+ * @param overwrite Non-zero to replace an existing file.
+ * @return int File descriptor on success. Value < 0 on error.
  */
-int open_output_file(char* path) {
+static int open_locked_output(char* path, int append, int overwrite) {
    int fd = -1;
-
-   if (path) {
-#ifdef _WIN32
-      fd = _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_APPEND | _O_BINARY,
-                 0666);  // open in binary mode to avoid newline translation in
-                         // Windows.
-#else
-      fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0666);
-#endif
-      if (fd < 0)
-         MSZ_WARN("Error in opening output file descriptor. (%s)\n",
-                 strerror(errno));
+   if (!path) {
+      errno = EINVAL;
+      return -1;
    }
 
+#ifdef _WIN32
+   int flags = _O_WRONLY | _O_CREAT | _O_BINARY;
+   flags |= overwrite ? _O_TRUNC : _O_EXCL;
+   if (append) flags |= _O_APPEND;
+   /* _SH_DENYWR makes a concurrent writer's open fail before it can truncate.
+    */
+   errno_t err = _sopen_s(&fd, path, flags, _SH_DENYWR, _S_IREAD | _S_IWRITE);
+   if (err != 0) {
+      if (err == EEXIST)
+         MSZ_WARN("Output file '%s' already exists.\n", path);
+      else if (err == EACCES)
+         MSZ_WARN(
+             "Output file '%s' is in use by another process; refusing to "
+             "write to it.\n",
+             path);
+      else
+         MSZ_WARN("Error in opening output file descriptor. (%s)\n",
+                  strerror(err));
+      errno = err;
+      return -1;
+   }
+#else
+   int flags = O_WRONLY | O_CREAT;
+   if (append) flags |= O_APPEND;
+   fd = open(path, overwrite ? flags : flags | O_EXCL, 0666);
+   if (fd < 0 && !overwrite && errno == EEXIST) {
+      /* Only an existing regular file is protected; devices and FIFOs
+       * (/dev/stdout, /dev/null, a pipe) are opened as before. */
+      struct stat pst;
+      if (stat(path, &pst) == 0 && !S_ISREG(pst.st_mode))
+         fd = open(path, flags, 0666);
+      else
+         errno = EEXIST;
+   }
+   if (fd < 0) {
+      int err = errno;
+      if (err == EEXIST)
+         MSZ_WARN("Output file '%s' already exists.\n", path);
+      else
+         MSZ_WARN("Error in opening output file descriptor. (%s)\n",
+                  strerror(err));
+      errno = err;
+      return -1;
+   }
+
+   /* The lock is held until the fd is closed (or the process exits). Only a
+    * conflicting lock is fatal; filesystems/devices that do not support
+    * locking carry on unlocked. */
+   if (flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) {
+      MSZ_WARN(
+          "Output file '%s' is in use by another process; refusing to write "
+          "to it.\n",
+          path);
+      close(fd);
+      errno = EWOULDBLOCK;
+      return -1;
+   }
+
+   struct stat st;
+   if (overwrite && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+       ftruncate(fd, 0) != 0) {
+      int err = errno;
+      MSZ_WARN("Error truncating output file '%s'. (%s)\n", path,
+               strerror(err));
+      close(fd);
+      errno = err;
+      return -1;
+   }
+#endif
+
    return fd;
+}
+
+/**
+ * @brief Opens output file at path for writing (append mode, binary on
+ * Windows). See open_locked_output() for the overwrite/locking rules.
+ *
+ * @param path Path of output file.
+ * @param overwrite Non-zero to replace an existing file.
+ * @return int File descriptor (integer) on success. Value < 0 on error.
+ */
+int open_output_file(char* path, int overwrite) {
+   return open_locked_output(path, 1, overwrite);
 }
 
 /**
@@ -948,7 +1035,8 @@ int open_input_file(char* input_path) {
  *         -1 on error.
  */
 int prepare_fds(char* input_path, char** output_path, char* debug_output,
-                char** input_map, long* input_filesize, int* fds) {
+                char** input_map, long* input_filesize, int* fds,
+                int overwrite) {
    int input_fd;
    int output_fd;
    int type;
@@ -961,8 +1049,7 @@ int prepare_fds(char* input_path, char** output_path, char* debug_output,
    }
 
    if (debug_output) {
-      fds[2] =
-          open(debug_output, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0666);
+      fds[2] = open_output_file(debug_output, 1);
       MSZ_INFO("\tDEBUG OUTPUT: %s\n", debug_output);
    }
 
@@ -987,25 +1074,30 @@ int prepare_fds(char* input_path, char** output_path, char* debug_output,
    if (type != COMPRESS && type != DECOMPRESS && type != EXTERNAL)
       MSZ_ERROR("Cannot determine file type.\n");
 
-   if (*output_path) {
-      output_fd = open_output_file(*output_path);
-      fds[1] = output_fd;
-      return type;
+   if (!*output_path) {
+      if (type == COMPRESS)
+         *output_path = change_extension(input_path, ".msz\0");
+      else if (type == EXTERNAL)
+         *output_path = append_extension(input_path, ".msz\0");
+      else if (type == DECOMPRESS)
+         *output_path = strip_or_append_extension(input_path);
    }
 
-   if (type == COMPRESS)
-      *output_path = change_extension(input_path, ".msz\0");
-   else if (type == EXTERNAL)
-      *output_path = append_extension(input_path, ".msz\0");
-   else if (type == DECOMPRESS)
-      *output_path = strip_or_append_extension(input_path);
-
-   output_fd = open_output_file(*output_path);
-
-   if (output_fd < 0)
-      MSZ_ERROR("Error in opening output file descriptor. (%s)\n", strerror(errno));
-
+   output_fd = open_output_file(*output_path, overwrite);
    fds[1] = output_fd;
+
+   /* Fail here rather than letting the caller run, fail, and remove a file it
+    * never opened (an existing file, or one another process is writing). */
+   if (output_fd < 0) {
+      if (errno == EEXIST)
+         MSZ_ERROR("Output file '%s' already exists. Use -f/--force to "
+                   "overwrite.\n",
+                   *output_path);
+      else
+         MSZ_ERROR("Failed to open output file: %s\n",
+                   *output_path ? *output_path : "(null)");
+      return -1;
+   }
 
    return type;
 }
@@ -1437,18 +1529,8 @@ int tar_finish(int fd) {
    return tar_write_zeros(fd, TAR_BLOCK_SIZE * 2);
 }
 
-int open_output_file_rw(char* path) {
-   int fd = -1;
-   if (path) {
-#ifdef _WIN32
-      fd = _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, 0666);
-#else
-      fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-#endif
-      if (fd < 0)
-         MSZ_WARN("Error opening output archive (rw). (%s)\n", strerror(errno));
-   }
-   return fd;
+int open_output_file_rw(char* path, int overwrite) {
+   return open_locked_output(path, 0, overwrite);
 }
 
 int fd_is_seekable(int fd) {

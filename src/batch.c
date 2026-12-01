@@ -633,7 +633,7 @@ static void batch_writer_free(batch_writer_t* w) {
    free(w);
 }
 
-batch_writer_t* batch_writer_open(const char* out_path) {
+batch_writer_t* batch_writer_open(const char* out_path, int overwrite) {
    if (!out_path) return NULL;
 
    batch_writer_t* w = calloc(1, sizeof(*w));
@@ -650,10 +650,12 @@ batch_writer_t* batch_writer_open(const char* out_path) {
 
    /* Opened read-write WITHOUT O_APPEND: tar_end_entry seeks back to patch the
     * header, and under O_APPEND every write would be forced to EOF instead. */
-   w->out_fd = open_output_file_rw(w->out_path);
+   w->out_fd = open_output_file_rw(w->out_path, overwrite);
    if (w->out_fd < 0) {
+      int err = errno; /* EEXIST tells callers the archive already exists */
       MSZ_ERROR("batch: cannot open output archive '%s'\n", out_path);
       batch_writer_free(w);
+      errno = err;
       return NULL;
    }
    if (!fd_is_seekable(w->out_fd)) {
@@ -977,8 +979,12 @@ int compress_batch(Arguments* arguments) {
       }
    }
 
-   batch_writer_t* w = batch_writer_open(out_path);
+   batch_writer_t* w = batch_writer_open(out_path, arguments->force);
    if (!w) {
+      if (errno == EEXIST)
+         MSZ_ERROR("Output file '%s' already exists. Use -f/--force to "
+                   "overwrite.\n",
+                   out_path);
       if (out_path_owned) free(out_path);
       strlist_free(&files);
       return -1;

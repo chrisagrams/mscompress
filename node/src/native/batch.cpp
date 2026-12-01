@@ -14,6 +14,7 @@
  * producing a broken file.
  */
 
+#include <cerrno>
 #include <string>
 
 #include "types.h"
@@ -134,14 +135,19 @@ class BatchWriter : public Napi::ObjectWrap<BatchWriter> {
         Napi::Env env = info.Env();
 
         if (info.Length() < 1 || !info[0].IsString()) {
-            Napi::TypeError::New(env, "BatchWriter: (outputPath: string) expected")
+            Napi::TypeError::New(env, "BatchWriter: (outputPath: string, overwrite?: boolean) expected")
                 .ThrowAsJavaScriptException();
             return;
         }
 
         path_ = info[0].As<Napi::String>().Utf8Value();
-        writer_ = batch_writer_open(path_.c_str());
+        bool overwrite = info.Length() > 1 && info[1].ToBoolean().Value();
+        writer_ = batch_writer_open(path_.c_str(), overwrite ? 1 : 0);
         if (writer_ == nullptr) {
+            if (errno == EEXIST) {
+                ThrowOutputOpenError(env, "BatchWriter", path_, EEXIST);
+                return;
+            }
             Napi::Error::New(env,
                              "BatchWriter: could not open '" + path_ +
                                  "' for writing (the output must be a seekable "

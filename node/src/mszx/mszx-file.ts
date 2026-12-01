@@ -17,7 +17,8 @@ import type { BaseFile } from "@/files/base-file.js";
 import { MSZFile } from "@/files/msz-file.js";
 import { MSZXBuilder } from "@/mszx/mszx-builder.js";
 import { MSZXManifest, AnnotationEntry } from "@/mszx/mszx-manifest.js";
-import type { ExtractOptions } from "@/types/types.js";
+import type { ExtractOptions, OutputOptions } from "@/types/types.js";
+import { assertOutputAbsent } from "@/core/output.js";
 
 interface CapturedTarEntries {
   manifest: MSZXManifest;
@@ -175,22 +176,34 @@ export class MSZXFile extends MSZFile {
    * MSZFile.decompress and writes the mzML to the given file path.
    *
    * @param output - Output file path or directory.
+   * @param options - `overwrite: true` replaces existing output files.
+   *                  Otherwise, if any output file exists, an error with
+   *                  `code: "EEXIST"` is thrown before anything is written.
    * @returns BaseFile for the produced mzML.
    */
-  decompress(output: string): BaseFile {
+  decompress(output: string, options?: OutputOptions): BaseFile {
     const isDir = path.extname(output) === "";
     if (!isDir) {
-      return super.decompress(output);
+      return super.decompress(output, options);
+    }
+
+    const overwrite = options?.overwrite ?? false;
+    const stem = path.basename(this.archivePath, path.extname(this.archivePath));
+    const mzmlPath = path.join(output, `${stem}.mzML`);
+    const annotationPaths: Array<[string, Buffer]> = [];
+    for (const [name, buf] of this.annotations) {
+      const outName = name.endsWith(".zst") ? name.slice(0, -4) : name;
+      annotationPaths.push([path.join(output, outName), buf]);
+    }
+    for (const target of [mzmlPath, ...annotationPaths.map(([p]) => p)]) {
+      assertOutputAbsent(target, overwrite);
     }
 
     fs.mkdirSync(output, { recursive: true });
-    const stem = path.basename(this.archivePath, path.extname(this.archivePath));
-    const mzmlPath = path.join(output, `${stem}.mzML`);
-    const result = super.decompress(mzmlPath);
+    const result = super.decompress(mzmlPath, options);
 
-    for (const [name, buf] of this.annotations) {
-      const outName = name.endsWith(".zst") ? name.slice(0, -4) : name;
-      fs.writeFileSync(path.join(output, outName), buf);
+    for (const [target, buf] of annotationPaths) {
+      fs.writeFileSync(target, buf, { flag: overwrite ? "w" : "wx" });
     }
     return result;
   }
@@ -220,6 +233,7 @@ export class MSZXFile extends MSZFile {
    * annotation buffers via MSZXBuilder.save.
    */
   private extractToMszx(output: string, options?: ExtractOptions): MSZXFile {
+    assertOutputAbsent(path.extname(output) ? output : output + ".mszx", options?.overwrite);
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mszx-extract-"));
     const tmpMszPath = path.join(tmpDir, "temp.msz");
     let extractedMsz: MSZFile | null = null;
@@ -238,7 +252,7 @@ export class MSZXFile extends MSZFile {
         builder.setExtra(key, value);
       }
       // TODO: filter annotation buffers to the extracted scan subset.
-      const outputPath = builder.saveSync(output);
+      const outputPath = builder.saveSync(output, { overwrite: options?.overwrite });
 
       return MSZXFile.open(outputPath);
     } finally {
