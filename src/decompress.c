@@ -275,19 +275,6 @@ int get_lowest(int i_0, int i_1, int i_2) {
    return ret;
 }
 
-#ifdef _WIN32
-/**
- * @brief Windows thread routine for decompression. Calls the `decompress_routine` function with the provided arguments.
- * @param lpParam A pointer to the `decompress_args_t` struct containing the arguments for decompression
- * @return 0 on success.
- */
-DWORD WINAPI decompress_routine_win(LPVOID lpParam) {
-   decompress_args_t* args = (decompress_args_t*)lpParam;
-   decompress_routine(args);
-   return 0;
-}
-#endif
-
 /**
  * @brief Thread routine for decompression. Calls the `decmp_block` function to decompress the data blocks and writes the decompressed data to the output buffer.
  * @param args A pointer to the `decompress_args_t` struct containing the arguments for decompression.
@@ -592,29 +579,6 @@ void* decompress_routine(void* args) {
 }
 
 
-#ifdef _WIN32
-typedef HANDLE worker_t;
-
-static int start_worker(worker_t* w, decompress_args_t* args) {
-   *w = CreateThread(NULL, 0, decompress_routine_win, args, 0, NULL);
-   return *w == NULL;
-}
-
-static int join_worker(worker_t w) {
-   DWORD r = WaitForSingleObject(w, INFINITE);
-   CloseHandle(w);
-   return r != WAIT_OBJECT_0;
-}
-#else
-typedef pthread_t worker_t;
-
-static int start_worker(worker_t* w, decompress_args_t* args) {
-   return pthread_create(w, NULL, decompress_routine, args) != 0;
-}
-
-static int join_worker(worker_t w) { return pthread_join(w, NULL) != 0; }
-#endif
-
 static void write_division(mzml_writer_t* out, decompress_args_t* a,
                            int last) {
    if (!last) {
@@ -673,7 +637,7 @@ int decompress_msz(char* input_map, size_t input_filesize,
    decompress_args_t** args =
        malloc(sizeof(decompress_args_t*) * divisions->n_divisions);
 
-   worker_t* workers = malloc(sizeof(worker_t) * divisions->n_divisions);
+   msz_thread_t* workers = malloc(sizeof(msz_thread_t) * divisions->n_divisions);
 
    block_len_t *xml_blk, *mz_binary_blk, *inten_binary_blk;
 
@@ -718,7 +682,7 @@ int decompress_msz(char* input_map, size_t input_filesize,
    int rc = 0;
 
    for (; started < window; started++) {
-      if (start_worker(&workers[started], args[started])) {
+      if (msz_thread_start(&workers[started], decompress_routine, args[started])) {
          MSZ_ERROR("decompress_msz: Failed to start a decompression thread.\n");
          rc = -1;
          break;
@@ -727,12 +691,12 @@ int decompress_msz(char* input_map, size_t input_filesize,
 
    /* On failure, stop starting divisions but still join the running ones. */
    for (i = 0; i < started; i++) {
-      if (join_worker(workers[i])) {
+      if (msz_thread_join(workers[i])) {
          MSZ_ERROR("decompress_msz: Failed to join a decompression thread.\n");
          rc = -1;
       }
       if (rc == 0 && started < n) {
-         if (start_worker(&workers[started], args[started])) {
+         if (msz_thread_start(&workers[started], decompress_routine, args[started])) {
             MSZ_ERROR("decompress_msz: Failed to start a decompression thread.\n");
             rc = -1;
          } else {

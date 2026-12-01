@@ -588,19 +588,6 @@ void cmp_binary_routine(compression_fun compression_fun, ZSTD_CCtx* czstd,
    free(binary_buff);
 }
 
-#ifdef _WIN32
-/**
- * @brief Windows thread entry point for the compression routine.
- * @param lpParam A pointer to a `compress_args_t` struct containing compression arguments.
- * @return 0 on completion.
- */
-DWORD WINAPI compress_routine_win(LPVOID lpParam) {
-   compress_args_t* args = (compress_args_t*)lpParam;
-   compress_routine(args);
-   return 0;
-}
-#endif
-
 /**
  * @brief Thread entry point for the compression pipeline.
  *
@@ -790,20 +777,13 @@ block_len_queue_t* compress_parallel(char* input_map, data_positions_t** ddp,
    compress_args_t** args = malloc(sizeof(compress_args_t*) * divisions);
    size_t total_written = 0;
 
-#ifdef _WIN32
-   HANDLE* ptid = malloc(sizeof(HANDLE) * divisions);
-#else
-   pthread_t* ptid = malloc(sizeof(pthread_t) * divisions);
-#endif
+   msz_thread_t* workers = malloc(sizeof(msz_thread_t) * divisions);
 
    int i = 0;
 
    blk_len_queue = alloc_block_len_queue();
 
-   int divisions_used = 0;
-   int divisions_left = divisions;
-
-   for (i = divisions_used; i < divisions; i++) {
+   for (i = 0; i < divisions; i++) {
       compress_args_t* i_args = alloc_compress_args(
           input_map, ddp[i], df, comp_fun, cmp_blk_size, blocksize, mode);
       if (i_args == NULL) {
@@ -813,58 +793,56 @@ block_len_queue_t* compress_parallel(char* input_map, data_positions_t** ddp,
       args[i] = i_args;
    }
 
-   while (divisions_left > 0) {
-      if (divisions_left < threads)
-         threads = divisions_left;
+   /* Sliding window: keep `threads` divisions in flight, write in order. */
+   int window = threads;
+   if (window > divisions)
+      window = divisions;
+   if (window < 1)
+      window = 1;
+   int started = 0;
+   int failed = 0;
 
-      for (i = divisions_used; i < divisions_used + threads; i++) {
-#ifdef _WIN32
-         ptid[i] =
-             CreateThread(NULL, 0, compress_routine_win, args[i], 0, NULL);
-         if (ptid[i] == NULL) {
-            perror("CreateThread");
-            exit(-1);
-         }
-#else
-         int ret =
-             pthread_create(&ptid[i], NULL, compress_routine, (void*)args[i]);
-         if (ret != 0) {
-            perror("pthread_create");
-            exit(-1);
-         }
-#endif
+   for (; started < window; started++) {
+      if (msz_thread_start(&workers[started], compress_routine, args[started])) {
+         MSZ_ERROR("compress_parallel: Failed to start a compression thread.\n");
+         failed = 1;
+         break;
       }
-
-#ifdef _WIN32
-      WaitForMultipleObjects(threads, ptid + divisions_used, TRUE, INFINITE);
-#else
-      for (i = divisions_used; i < divisions_used + threads; i++) {
-         int ret = pthread_join(ptid[i], NULL);
-         if (ret != 0) {
-            perror("pthread_join");
-            exit(-1);
-         }
-      }
-#endif
-
-      for (i = divisions_used; i < divisions_used + threads; i++) {
-         size_t written = cmp_dump(args[i]->ret, blk_len_queue, fd);
-         if (written == (size_t)-1) {
-            /* Clean up remaining args on write failure */
-            for (int j = i; j < divisions; j++)
-               dealloc_compress_args(args[j]);
-            free(args);
-            free(ptid);
-            return NULL;
-         }
-         total_written += written;
-         dealloc_compress_args(args[i]);
-      }
-      divisions_used += threads;
-      divisions_left -= threads;
    }
+
+   /* On failure, stop starting divisions but still join the running ones. */
+   for (i = 0; i < started; i++) {
+      if (msz_thread_join(workers[i])) {
+         MSZ_ERROR("compress_parallel: Failed to join a compression thread.\n");
+         failed = 1;
+      }
+      if (!failed && started < divisions) {
+         if (msz_thread_start(&workers[started], compress_routine, args[started])) {
+            MSZ_ERROR("compress_parallel: Failed to start a compression thread.\n");
+            failed = 1;
+         } else {
+            started++;
+         }
+      }
+      if (!failed) {
+         size_t written = cmp_dump(args[i]->ret, blk_len_queue, fd);
+         if (written == (size_t)-1)
+            failed = 1;
+         else
+            total_written += written;
+      }
+      dealloc_compress_args(args[i]);
+   }
+   for (i = started; i < divisions; i++)
+      dealloc_compress_args(args[i]);
+
    free(args);
-   free(ptid);
+   free(workers);
+
+   if (failed) {
+      dealloc_block_len_queue(blk_len_queue);
+      return NULL;
+   }
 
    if (bytes_written)
       *bytes_written = total_written;

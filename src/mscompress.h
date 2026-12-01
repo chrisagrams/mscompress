@@ -730,6 +730,15 @@ data_format_t* create_external_df();
 
 /* sys.c */
 
+#ifdef _WIN32
+typedef void* msz_thread_t; /* HANDLE */
+#else
+#include <pthread.h>
+typedef pthread_t msz_thread_t;
+#endif
+
+int msz_thread_start(msz_thread_t* t, void* (*fn)(void*), void* arg);
+int msz_thread_join(msz_thread_t t);
 int get_num_threads();
 void prepare_threads(Arguments* args);
 int get_thread_id();
