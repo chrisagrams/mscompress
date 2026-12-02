@@ -43,6 +43,21 @@ all = [
     "grain>=0.2",
 ]
 
+[dependency-groups]
+# Documentation site (zensical + mkdocstrings). Not installed by default;
+# build from the repo root with:
+#   uv run --project python --only-group docs zensical build --strict
+docs = [
+    "zensical>=0.1.4",
+    "mkdocstrings[python]>=1.0.8",
+    "mkdocs-llmstxt>=0.5.1",
+    "pymdown-extensions>=13.1.2",
+    "ruff>=0.17.6",
+]
+
+[tool.uv.dependency-groups]
+docs = { requires-python = ">=3.12" }
+
 [tool.setuptools]
 include-package-data = false
 
