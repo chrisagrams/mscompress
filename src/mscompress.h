@@ -504,8 +504,6 @@ char* mszx_read_entry(int fd, const mszx_entry_t* entry);
 void mszx_free_entries(mszx_entry_t* entries, size_t count);
 int decompress_mszx(char* input_path, char* output_dir, Arguments* arguments);
 int list_mszx(char* input_path);
-/* --describe for a .mszx: per-member footer info as CSV, or JSON with the
- * manifest. */
 int describe_mszx(char* input_path, int json_output);
 
 /* batch.c */
