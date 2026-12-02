@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.6](https://github.com/chrisagrams/mscompress/compare/v1.2.5...v1.2.6) (2026-12-02)
+
+
+### Bug Fixes
+
+* **cli:** describe .mszx archives with --describe ([#364](https://github.com/chrisagrams/mscompress/issues/364)) ([9a69371](https://github.com/chrisagrams/mscompress/commit/9a69371d3b1c201be17ffaf410f89871e1b87dc1))
+* **python:** add public close() to BaseFile ([#362](https://github.com/chrisagrams/mscompress/issues/362)) ([a152167](https://github.com/chrisagrams/mscompress/commit/a152167f04267dc6408efd6b1e5360dc97423a56))
+
 ## [1.2.5](https://github.com/chrisagrams/mscompress/compare/v1.2.4...v1.2.5) (2026-12-01)
 
 
