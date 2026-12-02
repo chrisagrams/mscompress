@@ -380,102 +380,32 @@ typedef struct {
    size_t cap_anns;
 } manifest_rec_t;
 
-/* Growable JSON buffer. A single sticky `oom` flag replaces per-append error
- * checks; build_manifest() returns NULL if it is ever set, so an allocation
- * failure can never silently truncate a manifest. */
-typedef struct {
-   char* buf;
-   size_t len;
-   size_t cap;
-   int oom;
-} jbuf_t;
-
-static void jb_reserve(jbuf_t* j, size_t extra) {
-   if (j->oom) return;
-   if (j->len + extra + 1 <= j->cap) return;
-   size_t nc = (j->cap + extra + 64) * 2;
-   char* tmp = realloc(j->buf, nc);
-   if (!tmp) {
-      j->oom = 1;
-      return;
-   }
-   j->buf = tmp;
-   j->cap = nc;
-}
-
-static void jb_puts(jbuf_t* j, const char* s) {
-   size_t sl = strlen(s);
-   jb_reserve(j, sl);
-   if (j->oom) return;
-   memcpy(j->buf + j->len, s, sl);
-   j->len += sl;
-   j->buf[j->len] = '\0';
-}
-
-static void jb_i64(jbuf_t* j, int64_t v) {
-   char num[32];
-   snprintf(num, sizeof(num), "%lld", (long long)v);
-   jb_puts(j, num);
-}
-
-/* Append `s` as the body of a JSON string (no surrounding quotes). */
-static void jb_escaped(jbuf_t* j, const char* s) {
-   for (const char* p = s; *p && !j->oom; ++p) {
-      char esc[8];
-      int el;
-      if (*p == '"' || *p == '\\') {
-         esc[0] = '\\';
-         esc[1] = *p;
-         el = 2;
-      } else if ((unsigned char)*p < 0x20) {
-         el = snprintf(esc, sizeof(esc), "\\u%04x", (unsigned char)*p);
-      } else {
-         esc[0] = *p;
-         el = 1;
-      }
-      jb_reserve(j, (size_t)el);
-      if (j->oom) return;
-      memcpy(j->buf + j->len, esc, (size_t)el);
-      j->len += (size_t)el;
-      j->buf[j->len] = '\0';
-   }
-}
-
-/* Append `"key": "value"` with the value escaped. */
-static void jb_kv_str(jbuf_t* j, const char* key, const char* value) {
-   jb_puts(j, "\"");
-   jb_puts(j, key);
-   jb_puts(j, "\": \"");
-   jb_escaped(j, value);
-   jb_puts(j, "\"");
-}
-
 /* Append the manifest's optional `index` block (without a leading comma). */
-static void jb_index_block(jbuf_t* j, uint64_t index_size) {
+static void manifest_index_block(json_buf_t* j, uint64_t index_size) {
    const char** names;
    size_t n;
 
-   jb_puts(j, "\"index\": {");
-   jb_kv_str(j, "entry", MSZX_INDEX_ENTRY);
-   jb_puts(j, ", \"size\": ");
-   jb_i64(j, (int64_t)index_size);
-   jb_puts(j, ", \"format_version\": ");
-   jb_i64(j, MSZX_INDEX_FORMAT_VERSION);
-   jb_puts(j, ", \"columns\": [");
+   json_buf_puts(j, "\"index\": {");
+   json_buf_kv_str(j, "entry", MSZX_INDEX_ENTRY);
+   json_buf_puts(j, ", \"size\": ");
+   json_buf_i64(j, (int64_t)index_size);
+   json_buf_puts(j, ", \"format_version\": ");
+   json_buf_i64(j, MSZX_INDEX_FORMAT_VERSION);
+   json_buf_puts(j, ", \"columns\": [");
    n = mszx_index_columns(&names);
    for (size_t i = 0; i < n; ++i) {
-      jb_puts(j, i ? ", \"" : "\"");
-      jb_puts(j, names[i]);
-      jb_puts(j, "\"");
+      json_buf_puts(j, i ? ", \"" : "\"");
+      json_buf_puts(j, names[i]);
+      json_buf_puts(j, "\"");
    }
-   jb_puts(j, "], \"sorted_by\": [");
+   json_buf_puts(j, "], \"sorted_by\": [");
    n = mszx_index_sorted_keys(&names);
    for (size_t i = 0; i < n; ++i) {
-      jb_puts(j, i ? ", \"" : "\"");
-      jb_puts(j, names[i]);
-      jb_puts(j, "\"");
+      json_buf_puts(j, i ? ", \"" : "\"");
+      json_buf_puts(j, names[i]);
+      json_buf_puts(j, "\"");
    }
-   jb_puts(j, "]}");
+   json_buf_puts(j, "]}");
 }
 
 /* Build the v2 manifest. Field order is fixed so identical inputs always
@@ -487,69 +417,69 @@ static void jb_index_block(jbuf_t* j, uint64_t index_size) {
 static char* build_manifest(manifest_rec_t* recs, size_t n,
                             const char* description, const char* extra_json,
                             int64_t index_size, size_t* out_len) {
-   jbuf_t j = {0};
-   jb_reserve(&j, 1024);
+   json_buf_t j = {0};
+   json_buf_reserve(&j, 1024);
    if (j.oom) return NULL;
    j.buf[0] = '\0';
 
-   jb_puts(&j, "{\n");
-   jb_puts(&j, "  \"version\": \"2.0\",\n");
-   jb_puts(&j, "  \"container\": \"batch\",\n");
+   json_buf_puts(&j, "{\n");
+   json_buf_puts(&j, "  \"version\": \"2.0\",\n");
+   json_buf_puts(&j, "  \"container\": \"batch\",\n");
    if (description) {
-      jb_puts(&j, "  ");
-      jb_kv_str(&j, "description", description);
-      jb_puts(&j, ",\n");
+      json_buf_puts(&j, "  ");
+      json_buf_kv_str(&j, "description", description);
+      json_buf_puts(&j, ",\n");
    }
    if (extra_json) {
-      jb_puts(&j, "  \"extra\": ");
-      jb_puts(&j, extra_json);
-      jb_puts(&j, ",\n");
+      json_buf_puts(&j, "  \"extra\": ");
+      json_buf_puts(&j, extra_json);
+      json_buf_puts(&j, ",\n");
    }
-   jb_puts(&j, "  \"spectra_files\": [\n");
+   json_buf_puts(&j, "  \"spectra_files\": [\n");
    for (size_t i = 0; i < n; ++i) {
       manifest_rec_t* r = &recs[i];
-      jb_puts(&j, "    {");
-      jb_kv_str(&j, "entry", r->entry);
-      jb_puts(&j, ", ");
-      jb_kv_str(&j, "original", r->original);
-      jb_puts(&j, ", \"size\": ");
-      jb_i64(&j, (int64_t)r->size);
+      json_buf_puts(&j, "    {");
+      json_buf_kv_str(&j, "entry", r->entry);
+      json_buf_puts(&j, ", ");
+      json_buf_kv_str(&j, "original", r->original);
+      json_buf_puts(&j, ", \"size\": ");
+      json_buf_i64(&j, (int64_t)r->size);
       if (r->num_spectra >= 0) {
-         jb_puts(&j, ", \"num_spectra\": ");
-         jb_i64(&j, r->num_spectra);
+         json_buf_puts(&j, ", \"num_spectra\": ");
+         json_buf_i64(&j, r->num_spectra);
       }
       if (r->join_key) {
-         jb_puts(&j, ", ");
-         jb_kv_str(&j, "join_key", r->join_key);
+         json_buf_puts(&j, ", ");
+         json_buf_kv_str(&j, "join_key", r->join_key);
       }
       if (r->n_anns > 0) {
-         jb_puts(&j, ", \"annotations\": [");
+         json_buf_puts(&j, ", \"annotations\": [");
          for (size_t k = 0; k < r->n_anns; ++k) {
             manifest_ann_t* a = &r->anns[k];
-            jb_puts(&j, "{");
-            jb_kv_str(&j, "filename", a->filename);
-            jb_puts(&j, ", ");
-            jb_kv_str(&j, "format", a->format);
-            jb_puts(&j, ", \"compressed\": ");
-            jb_puts(&j, a->compressed ? "true" : "false");
+            json_buf_puts(&j, "{");
+            json_buf_kv_str(&j, "filename", a->filename);
+            json_buf_puts(&j, ", ");
+            json_buf_kv_str(&j, "format", a->format);
+            json_buf_puts(&j, ", \"compressed\": ");
+            json_buf_puts(&j, a->compressed ? "true" : "false");
             if (a->num_records >= 0) {
-               jb_puts(&j, ", \"num_records\": ");
-               jb_i64(&j, a->num_records);
+               json_buf_puts(&j, ", \"num_records\": ");
+               json_buf_i64(&j, a->num_records);
             }
-            jb_puts(&j, "}");
-            if (k + 1 < r->n_anns) jb_puts(&j, ", ");
+            json_buf_puts(&j, "}");
+            if (k + 1 < r->n_anns) json_buf_puts(&j, ", ");
          }
-         jb_puts(&j, "]");
+         json_buf_puts(&j, "]");
       }
-      jb_puts(&j, "}");
-      jb_puts(&j, i + 1 < n ? ",\n" : "\n");
+      json_buf_puts(&j, "}");
+      json_buf_puts(&j, i + 1 < n ? ",\n" : "\n");
    }
-   jb_puts(&j, "  ]");
+   json_buf_puts(&j, "  ]");
    if (index_size >= 0) {
-      jb_puts(&j, ",\n  ");
-      jb_index_block(&j, (uint64_t)index_size);
+      json_buf_puts(&j, ",\n  ");
+      manifest_index_block(&j, (uint64_t)index_size);
    }
-   jb_puts(&j, "\n}\n");
+   json_buf_puts(&j, "\n}\n");
 
    if (j.oom) {
       free(j.buf);

@@ -545,26 +545,6 @@ int list_mszx(char* input_path) {
    return 0;
 }
 
-/* Print s as a JSON string literal (quotes included). */
-static void print_json_string(const char* s) {
-   putchar('"');
-   for (const unsigned char* p = (const unsigned char*)s; *p; ++p) {
-      switch (*p) {
-         case '"': fputs("\\\"", stdout); break;
-         case '\\': fputs("\\\\", stdout); break;
-         case '\n': fputs("\\n", stdout); break;
-         case '\r': fputs("\\r", stdout); break;
-         case '\t': fputs("\\t", stdout); break;
-         default:
-            if (*p < 0x20)
-               printf("\\u%04x", *p);
-            else
-               putchar(*p);
-      }
-   }
-   putchar('"');
-}
-
 /* Print s as a CSV field, quoting it if it holds a comma, quote or newline. */
 static void print_csv_field(const char* s) {
    if (!strpbrk(s, ",\"\r\n")) {
@@ -688,52 +668,71 @@ int describe_mszx(char* input_path, int json_output) {
    const char* container = major < 0 ? NULL : (batch ? "batch" : "single");
 
    if (json_output) {
-      printf("{\n  \"path\": ");
-      print_json_string(input_path);
-      printf(",\n  \"container\": ");
+      json_buf_t j = {0};
+      char num[64];
+      json_buf_puts(&j, "{\n  \"path\": ");
+      json_buf_str(&j, input_path);
+      json_buf_puts(&j, ",\n  \"container\": ");
       if (container)
-         print_json_string(container);
+         json_buf_str(&j, container);
       else
-         fputs("null", stdout);
-      printf(",\n  \"manifest_version\": ");
+         json_buf_puts(&j, "null");
+      json_buf_puts(&j, ",\n  \"manifest_version\": ");
       if (major < 0)
-         fputs("null", stdout);
+         json_buf_puts(&j, "null");
       else
-         printf("%d", major);
-      printf(",\n  \"n_entries\": %zu,\n  \"entries\": [", msz_count);
+         json_buf_i64(&j, major);
+      json_buf_puts(&j, ",\n  \"n_entries\": ");
+      json_buf_i64(&j, (int64_t)msz_count);
+      json_buf_puts(&j, ",\n  \"entries\": [");
       k = 0;
       for (size_t i = 0; i < n_entries; ++i) {
          if (!ends_with(entries[i].name, ".msz")) continue;
          mszx_msz_info_t* in = &infos[k];
-         printf("%s\n    {\"entry\": ", k ? "," : "");
-         print_json_string(entries[i].name);
-         printf(", \"size\": %zu", entries[i].size);
+         json_buf_puts(&j, k ? ",\n    {" : "\n    {");
+         json_buf_kv_str(&j, "entry", entries[i].name);
+         json_buf_puts(&j, ", \"size\": ");
+         json_buf_i64(&j, (int64_t)entries[i].size);
          if (in->ok) {
-            printf(", \"num_spectra\": %zu, \"original_filesize\": %llu"
-                   ", \"n_divisions\": %d, \"msz_version\": ",
-                   in->num_spectra, (unsigned long long)in->original_filesize,
-                   in->n_divisions);
-            print_json_string(in->version);
-            printf(", \"msz_version_supported\": %s",
-                   in->version_supported ? "true" : "false");
+            json_buf_puts(&j, ", \"num_spectra\": ");
+            json_buf_i64(&j, (int64_t)in->num_spectra);
+            snprintf(num, sizeof(num), "%llu",
+                     (unsigned long long)in->original_filesize);
+            json_buf_puts(&j, ", \"original_filesize\": ");
+            json_buf_puts(&j, num);
+            json_buf_puts(&j, ", \"n_divisions\": ");
+            json_buf_i64(&j, in->n_divisions);
+            json_buf_puts(&j, ", ");
+            json_buf_kv_str(&j, "msz_version", in->version);
+            json_buf_puts(&j, ", \"msz_version_supported\": ");
+            json_buf_puts(&j, in->version_supported ? "true" : "false");
          } else {
-            fputs(", \"error\": \"unreadable .msz footer\"", stdout);
+            json_buf_puts(&j, ", ");
+            json_buf_kv_str(&j, "error", "unreadable .msz footer");
          }
-         putchar('}');
+         json_buf_puts(&j, "}");
          k++;
       }
-      printf("%s],\n  \"manifest\": ", msz_count ? "\n  " : "");
+      json_buf_puts(&j, msz_count ? "\n  ],\n  \"manifest\": "
+                                  : "],\n  \"manifest\": ");
       if (manifest) {
          /* manifest.json is JSON already; trim its trailing newline(s). */
          size_t mlen = strlen(manifest);
          while (mlen && (manifest[mlen - 1] == '\n' ||
                          manifest[mlen - 1] == '\r'))
             mlen--;
-         fwrite(manifest, 1, mlen, stdout);
+         json_buf_putn(&j, manifest, mlen);
       } else {
-         fputs("null", stdout);
+         json_buf_puts(&j, "null");
       }
-      printf("\n}\n");
+      json_buf_puts(&j, "\n}\n");
+      if (j.oom) {
+         MSZ_ERROR("describe: out of memory building JSON output\n");
+         rc = -1;
+      } else {
+         fwrite(j.buf, 1, j.len, stdout);
+      }
+      free(j.buf);
    } else {
       printf("entry,size,num_spectra,original_filesize,n_divisions,"
              "msz_version,msz_version_supported\n");

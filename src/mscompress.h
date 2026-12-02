@@ -490,6 +490,28 @@ int msz_read_version(void* input_map, long filesize, int* major, int* minor);
 int msz_require_version(void* input_map, long filesize);
 int close_file(int fd);
 
+/* json_buf.c -- growable buffer for building JSON. A single sticky `oom` flag
+ * replaces per-append error checks: check it once when done, so an
+ * allocation failure can never silently truncate the output. Start from a
+ * zeroed json_buf_t; the caller frees `buf`. */
+typedef struct {
+   char* buf;
+   size_t len;
+   size_t cap;
+   int oom;
+} json_buf_t;
+
+void json_buf_reserve(json_buf_t* j, size_t extra);
+void json_buf_putn(json_buf_t* j, const char* s, size_t n);
+void json_buf_puts(json_buf_t* j, const char* s);
+void json_buf_i64(json_buf_t* j, int64_t v);
+/* Append `s` as the body of a JSON string (no surrounding quotes). */
+void json_buf_escaped(json_buf_t* j, const char* s);
+/* Append `s` as a quoted, escaped JSON string. */
+void json_buf_str(json_buf_t* j, const char* s);
+/* Append `"key": "value"`, both escaped. */
+void json_buf_kv_str(json_buf_t* j, const char* key, const char* value);
+
 /* mszx.c */
 
 typedef struct {
