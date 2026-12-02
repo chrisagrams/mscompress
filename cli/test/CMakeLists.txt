@@ -64,6 +64,17 @@ add_test(NAME MSZXDecompressTest
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_test_mszx.cmake
 )
 
+# --describe / --describe --json on a .mszx archive (#363).
+add_test(NAME MSZXDescribeTest
+    COMMAND ${CMAKE_COMMAND}
+    -DEXECUTABLE=$<TARGET_FILE:mscompress>
+    -DTEST_MZML=${TEST_DATA_DIR}/test.mzML
+    -DTEST_MZML_B=${TEST_DATA_DIR}/sciex_ttof6600_100.mzML
+    -DV1_MSZX=${TEST_DATA_DIR}/mszx/test.mszx
+    -DTEMP_DIR=${CMAKE_CURRENT_BINARY_DIR}/tmp_mszx_describe
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_test_describe_mszx.cmake
+)
+
 # Batch mode: N mzML -> one .mszx -> N mzML. Round-trip (byte-identical),
 # dir/glob/list parity, tar validity, and --list.
 add_test(NAME BatchRoundTripTest

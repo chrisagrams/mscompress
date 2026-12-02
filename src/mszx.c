@@ -545,6 +545,221 @@ int list_mszx(char* input_path) {
    return 0;
 }
 
+/* Print s as a JSON string literal (quotes included). */
+static void print_json_string(const char* s) {
+   putchar('"');
+   for (const unsigned char* p = (const unsigned char*)s; *p; ++p) {
+      switch (*p) {
+         case '"': fputs("\\\"", stdout); break;
+         case '\\': fputs("\\\\", stdout); break;
+         case '\n': fputs("\\n", stdout); break;
+         case '\r': fputs("\\r", stdout); break;
+         case '\t': fputs("\\t", stdout); break;
+         default:
+            if (*p < 0x20)
+               printf("\\u%04x", *p);
+            else
+               putchar(*p);
+      }
+   }
+   putchar('"');
+}
+
+/* Print s as a CSV field, quoting it if it holds a comma, quote or newline. */
+static void print_csv_field(const char* s) {
+   if (!strpbrk(s, ",\"\r\n")) {
+      fputs(s, stdout);
+      return;
+   }
+   putchar('"');
+   for (const char* p = s; *p; ++p) {
+      if (*p == '"') putchar('"');
+      putchar(*p);
+   }
+   putchar('"');
+}
+
+/* What --describe reports for one embedded .msz, read from its own footer
+ * and header (not the manifest, which v1 archives may lack). */
+typedef struct {
+   int ok;                     /* footer read and valid */
+   size_t num_spectra;
+   uint64_t original_filesize;
+   int n_divisions;
+   char version[32];           /* "0.2", or the raw stamp if unknown */
+   int version_supported;
+} mszx_msz_info_t;
+
+static void describe_msz_entry(int fd, const mszx_entry_t* e,
+                               mszx_msz_info_t* info) {
+   memset(info, 0, sizeof(*info));
+   /* Smaller than a header plus a footer cannot be an .msz; read_footer
+      would read before the start of the entry. */
+   if (e->size < HEADER_SIZE + sizeof(footer_t)) {
+      MSZ_WARN("describe: entry '%s' is too small to be an .msz\n", e->name);
+      return;
+   }
+   size_t pad = 0, map_length = 0;
+   void* base = get_mapping_range(fd, e->offset, e->size, &pad, &map_length);
+   if (!base) {
+      MSZ_WARN("describe: failed to mmap entry '%s'\n", e->name);
+      return;
+   }
+   char* map = (char*)base + pad;
+   footer_t* footer = read_footer(map, (long)e->size);
+   if (footer) {
+      int major = 0, minor = 0;
+      msz_read_version(map, (long)e->size, &major, &minor);
+      const char* known = msz_version_string(major, minor);
+      if (known)
+         snprintf(info->version, sizeof(info->version), "%s", known);
+      else
+         snprintf(info->version, sizeof(info->version), "%d.%d", major, minor);
+      info->version_supported = known != NULL;
+      info->num_spectra = footer->num_spectra;
+      info->original_filesize = footer->original_filesize;
+      info->n_divisions = footer->n_divisions;
+      info->ok = 1;
+   }
+   remove_mapping(base, map_length);
+}
+
+/**
+ * @brief --describe for a .mszx archive.
+ *
+ * An .mszx is a tar, not an .msz, so it has no footer of its own. Instead
+ * this reports one record per embedded .msz, read from that member's own
+ * footer: CSV by default, or with json_output a JSON object that also
+ * carries the archive's manifest.json verbatim (null if it has none).
+ *
+ * @return 0 on success, non-zero on failure (including any .msz member
+ *         whose footer cannot be read).
+ */
+int describe_mszx(char* input_path, int json_output) {
+   if (!input_path) return -1;
+
+   int fd = open_input_file(input_path);
+   if (fd < 0) {
+      MSZ_WARN("describe: could not open '%s'\n", input_path);
+      return -1;
+   }
+
+   mszx_entry_t* entries = NULL;
+   size_t n_entries = 0;
+   if (mszx_list_entries(fd, &entries, &n_entries) != 0) {
+      MSZ_WARN("describe: '%s' is not a valid USTAR archive\n", input_path);
+      close_file(fd);
+      return -1;
+   }
+
+   char* manifest = NULL;
+   int major = -1, batch = 0;
+   size_t msz_count = 0;
+   for (size_t i = 0; i < n_entries; ++i) {
+      if (ends_with(entries[i].name, ".msz")) {
+         msz_count++;
+      } else if (!manifest && strcmp(entries[i].name, "manifest.json") == 0) {
+         manifest = read_entry_bytes(fd, entries[i].offset, entries[i].size);
+         if (manifest) {
+            major = manifest_version_major(manifest);
+            batch = manifest_is_batch(manifest);
+         }
+      }
+   }
+
+   mszx_msz_info_t* infos =
+       msz_count ? calloc(msz_count, sizeof(*infos)) : NULL;
+   if (msz_count && !infos) {
+      free(manifest);
+      mszx_free_entries(entries, n_entries);
+      close_file(fd);
+      return -1;
+   }
+
+   int rc = 0;
+   size_t k = 0;
+   for (size_t i = 0; i < n_entries; ++i) {
+      if (!ends_with(entries[i].name, ".msz")) continue;
+      describe_msz_entry(fd, &entries[i], &infos[k]);
+      if (!infos[k].ok) rc = 1;
+      k++;
+   }
+
+   const char* container = major < 0 ? NULL : (batch ? "batch" : "single");
+
+   if (json_output) {
+      printf("{\n  \"path\": ");
+      print_json_string(input_path);
+      printf(",\n  \"container\": ");
+      if (container)
+         print_json_string(container);
+      else
+         fputs("null", stdout);
+      printf(",\n  \"manifest_version\": ");
+      if (major < 0)
+         fputs("null", stdout);
+      else
+         printf("%d", major);
+      printf(",\n  \"n_entries\": %zu,\n  \"entries\": [", msz_count);
+      k = 0;
+      for (size_t i = 0; i < n_entries; ++i) {
+         if (!ends_with(entries[i].name, ".msz")) continue;
+         mszx_msz_info_t* in = &infos[k];
+         printf("%s\n    {\"entry\": ", k ? "," : "");
+         print_json_string(entries[i].name);
+         printf(", \"size\": %zu", entries[i].size);
+         if (in->ok) {
+            printf(", \"num_spectra\": %zu, \"original_filesize\": %llu"
+                   ", \"n_divisions\": %d, \"msz_version\": ",
+                   in->num_spectra, (unsigned long long)in->original_filesize,
+                   in->n_divisions);
+            print_json_string(in->version);
+            printf(", \"msz_version_supported\": %s",
+                   in->version_supported ? "true" : "false");
+         } else {
+            fputs(", \"error\": \"unreadable .msz footer\"", stdout);
+         }
+         putchar('}');
+         k++;
+      }
+      printf("%s],\n  \"manifest\": ", msz_count ? "\n  " : "");
+      if (manifest) {
+         /* manifest.json is JSON already; trim its trailing newline(s). */
+         size_t mlen = strlen(manifest);
+         while (mlen && (manifest[mlen - 1] == '\n' ||
+                         manifest[mlen - 1] == '\r'))
+            mlen--;
+         fwrite(manifest, 1, mlen, stdout);
+      } else {
+         fputs("null", stdout);
+      }
+      printf("\n}\n");
+   } else {
+      printf("entry,size,num_spectra,original_filesize,n_divisions,"
+             "msz_version,msz_version_supported\n");
+      k = 0;
+      for (size_t i = 0; i < n_entries; ++i) {
+         if (!ends_with(entries[i].name, ".msz")) continue;
+         mszx_msz_info_t* in = &infos[k];
+         print_csv_field(entries[i].name);
+         if (in->ok)
+            printf(",%zu,%zu,%llu,%d,%s,%s\n", entries[i].size,
+                   in->num_spectra, (unsigned long long)in->original_filesize,
+                   in->n_divisions, in->version,
+                   in->version_supported ? "true" : "false");
+         else
+            printf(",%zu,,,,,\n", entries[i].size);
+         k++;
+      }
+   }
+
+   free(infos);
+   free(manifest);
+   mszx_free_entries(entries, n_entries);
+   close_file(fd);
+   return rc;
+}
+
 /* Print one value of a query result; missing values print as "NA". */
 static void print_index_cell(const mszx_index_t* idx, int column, uint32_t row) {
    double v = mszx_index_value(idx, column, row);
