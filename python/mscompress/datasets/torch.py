@@ -100,7 +100,7 @@ class MSCompressDatasetMember:
     def close(self):
         if self._handle is not None:
             try:
-                self._handle._cleanup()
+                self._handle.close()
             except Exception:
                 pass
             self._handle = None
@@ -225,7 +225,7 @@ class MSCompressDataset(Dataset):
             self._tables.pop(evict, None)
             if old is not None:
                 try:
-                    old._cleanup()
+                    old.close()
                 except Exception:
                     pass
         return handle

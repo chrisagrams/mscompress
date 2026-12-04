@@ -435,10 +435,7 @@ class MSZXBatchFile:
         """Close every opened member and release the archive. Idempotent."""
         for member in self._open_members.values():
             try:
-                # MSZFile releases its fd + mapping through _cleanup(); only
-                # MSZXFile exposes a public close().
-                closer = getattr(member, "close", None) or member._cleanup
-                closer()
+                member.close()
             except Exception as exc:  # pragma: no cover - defensive
                 warnings.warn(f"Error closing archive member: {exc}", stacklevel=2)
         self._open_members.clear()

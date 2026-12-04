@@ -47,6 +47,20 @@ npm run build
 npm test
 ```
 
+## Documentation
+
+The docs site is built with [zensical](https://zensical.org). Its
+dependencies live in the `docs` dependency group of
+`python/pyproject.toml`. From the repo root:
+
+```bash
+uv run --project python --only-group docs zensical build --strict  # build into site/
+uv run --project python --only-group docs zensical serve           # live preview
+```
+
+`--only-group docs` installs just the docs tooling, without building the
+`mscompress` extension. The group needs Python 3.12 or newer.
+
 ## Pre-commit / formatting
 
 The C code uses `clang-format`; Python uses `ruff`; TypeScript uses

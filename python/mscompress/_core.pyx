@@ -844,7 +844,7 @@ cdef class MZMLFile(BaseFile):
                 return temp_mzml.compress(str(output), overwrite=overwrite)
             finally:
                 if temp_mzml is not None:
-                    temp_mzml._cleanup()
+                    temp_mzml.close()
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
         elif output_ext == '.mzml':
@@ -1479,7 +1479,7 @@ cdef class MSZFile(BaseFile):
             finally:
                 # Clean up MZMLFile's memory mapping before deleting the temp directory
                 if temp_mzml is not None:
-                    temp_mzml._cleanup()
+                    temp_mzml.close()
                 shutil.rmtree(temp_dir, ignore_errors=True)
         
         elif output_ext == '.mzml':
@@ -1847,10 +1847,6 @@ cdef class MSZXFile(MSZFile):
         self._closed = False
         return self
 
-    def close(self):
-        """Close the archive and release all resources. Idempotent."""
-        self._cleanup()
-
     def __reduce__(self):
         # MSZXFile re-opens cleanly from its archive path — unlike a bare
         # MSZFile-from-archive which can't reconstruct the entry name.
@@ -2033,7 +2029,7 @@ cdef class MSZXFile(MSZFile):
 
                 builder.save(output_path, overwrite=overwrite)
             finally:
-                extracted_msz._cleanup()
+                extracted_msz.close()
 
             return MSZXFile.open(output_path)
 
@@ -2143,6 +2139,15 @@ cdef class BaseFile:
     
 
     def __exit__(self, exc_type, exc_value, traceback):
+        self._cleanup()
+
+    def close(self):
+        """Release the file's descriptor, memory mapping and native buffers.
+
+        Idempotent: calling it again (or exiting a ``with`` block afterwards)
+        is a no-op. Use it where a ``with`` block doesn't fit, e.g. a handle
+        held across calls or released in a ``finally``.
+        """
         self._cleanup()
     
     def __del__(self):
