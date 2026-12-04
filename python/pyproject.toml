@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mscompress"
-version = "1.2.5"
+version = "1.2.6"
 description = "Python bindings for mscompress, a compression library for mass spectrometry data"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -42,6 +42,21 @@ all = [
     "jax>=0.4",
     "grain>=0.2",
 ]
+
+[dependency-groups]
+# Documentation site (zensical + mkdocstrings). Not installed by default;
+# build from the repo root with:
+#   uv run --project python --only-group docs zensical build --strict
+docs = [
+    "zensical>=0.1.4",
+    "mkdocstrings[python]>=1.0.8",
+    "mkdocs-llmstxt>=0.5.1",
+    "pymdown-extensions>=13.1.2",
+    "ruff>=0.17.6",
+]
+
+[tool.uv.dependency-groups]
+docs = { requires-python = ">=3.12" }
 
 [tool.setuptools]
 include-package-data = false

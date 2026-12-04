@@ -127,6 +127,10 @@ class BaseFile:
         exc_value: Optional[BaseException],
         traceback: Optional[Any]
     ) -> None: ...
+
+    def close(self) -> None:
+        """Release the file's descriptor, memory mapping and native buffers. Idempotent."""
+        ...
     
     def get_mz_binary(self, index: int) -> npt.NDArray[Union[np.float32, np.float64]]: ...
     

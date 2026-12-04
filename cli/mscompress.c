@@ -85,7 +85,8 @@ static void print_usage(FILE* stream, int exit_code) {
            "(disabled by default)\n");
    fprintf(
        stream,
-       "  -d, --describe                Print header/footer in CSV format\n");
+       "  -d, --describe                Print header/footer in CSV format "
+       "(per .msz member for a .mszx)\n");
    fprintf(stream,
            "      --list-algorithms         List available lossy algorithms.\n");
    fprintf(stream,
@@ -528,6 +529,12 @@ int main(int argc, char* argv[]) {
       // trailing .mszx positional, or a default computed in compress_batch. Streams straight into the archive;
       // no prepare_fds / input mmap here.
       operation = COMPRESS_BATCH;
+   } else if (is_mszx && arguments.describe_only) {
+      // An .mszx is a tar with no MSZ footer of its own: describe its
+      // embedded .msz members instead of reading a footer from the tar.
+      exit(describe_mszx(arguments.input_file, arguments.json_output) == 0
+               ? 0
+               : 1);
    } else if (is_mszx) {
       operation = DECOMPRESS_MSZX;
       // Default output directory is the input path with ".mszx" stripped.

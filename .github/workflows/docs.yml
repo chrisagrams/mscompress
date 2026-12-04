@@ -7,6 +7,8 @@ on:
       - 'docs/**'
       - 'mkdocs.yml'
       - 'python/mscompress/**'
+      - 'python/pyproject.toml'
+      - 'python/uv.lock'
       - '.github/workflows/docs.yml'
   # Validate the site builds on every PR into dev (build only, no deploy).
   # Not path-filtered so docs: PRs, which skip build.yml, always get a check.
@@ -29,15 +31,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: '3.12'
 
+      # Docs deps live in the `docs` dependency group of python/pyproject.toml.
+      # --only-group skips building the mscompress extension; mkdocstrings
+      # reads the sources statically.
       - name: Install docs dependencies
-        run: pip install -r docs/requirements.txt
+        run: uv sync --project python --only-group docs --frozen
 
       - name: Build site
-        run: zensical build --strict
+        run: uv run --project python --only-group docs --frozen zensical build --strict
 
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
