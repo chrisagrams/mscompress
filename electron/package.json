@@ -36,12 +36,12 @@
   "dependencies": {
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "lucide-react": "^1.83.0",
+    "lucide-react": "^1.88.0",
     "next-themes": "^0.4.6",
-    "radix-ui": "^1.6.2",
-    "recharts": "^3.11.2",
+    "radix-ui": "^1.8.2",
+    "recharts": "^3.11.3",
     "sonner": "^2.0.7",
-    "tailwind-merge": "^3.7.1"
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
