@@ -56,7 +56,7 @@
     "mscompress": "file:../node",
     "oxlint": "^1.95.0",
     "prettier": "^3.10.1",
-    "puppeteer": "^25.19.0",
+    "puppeteer": "^26.0.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "tailwindcss": "^4.3.2",
