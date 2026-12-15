@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.2.7](https://github.com/chrisagrams/mscompress/compare/v1.2.6...v1.2.7) (2026-12-15)
+
+
+### Dependencies
+
+* bump the electron-prod group in /electron with 4 updates ([#374](https://github.com/chrisagrams/mscompress/issues/374)) ([f3d0fd7](https://github.com/chrisagrams/mscompress/commit/f3d0fd720a0d2c048d4d93e2c3c30d7b446bd638))
+* bump the python group in /python with 2 updates ([#372](https://github.com/chrisagrams/mscompress/issues/372)) ([d081468](https://github.com/chrisagrams/mscompress/commit/d081468b34187ead739869bedf2d5d3169ecd424))
+* bump the python group in /python with 2 updates ([#384](https://github.com/chrisagrams/mscompress/issues/384)) ([41bfd1a](https://github.com/chrisagrams/mscompress/commit/41bfd1a38e92edf456dca2e5abea32c937bed84c))
+
 ## [1.2.6](https://github.com/chrisagrams/mscompress/compare/v1.2.5...v1.2.6) (2026-12-02)
 
 
